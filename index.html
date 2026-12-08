@@ -4,7 +4,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Tynemouth Squash Club Staff Rota</title>
+<title>Tynemouth Squash Club — Staff Rota</title>
 <link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
@@ -432,7 +432,7 @@ const BASE_DAY_NAMES = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
 const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 const today = new Date();today.setHours(0,0,0,0);
 let ws = weekStart(today);
-let BASE=[], BASE_CHANGES=[], dOv={}, sOv={}, STAFF=[];
+let BASE=[], BASE_CHANGES=[], dOv={}, sOv={}, adHoc={}, STAFF=[];
 let dataLoaded=false;
 const shiftDetails = new Map();
 
@@ -486,12 +486,19 @@ function effectiveBaseShift(index,date){
   return state;
 }
 function effectiveBaseStaff(index,date){return effectiveBaseShift(index,date).staff;}
+function oneOffShiftsForDate(date){
+  const items=adHoc[adminEditDate(date)];
+  return (Array.isArray(items)?items:[]).map(s=>({
+    ...s,start:s.s,end:s.e,day:date.getDay()===0?6:date.getDay()-1,
+    origIdx:-1,id:'adhoc-'+String(s.id||''),type:'adhoc'
+  }));
+}
 function shiftsForDate(date){
   const di=date.getDay()===0?6:date.getDay()-1;
   const key=dateKey(date,di);
   const dateOverrides=dOv[key];
   if(Array.isArray(dateOverrides)){
-    return dateOverrides.map((shift,index)=>{
+    const regular = dateOverrides.map((shift,index)=>{
       const baseSlots=BASE.filter(b=>b.day===di);
       const baseSlot=baseSlots[index];const bi=baseSlot?BASE.indexOf(baseSlot):-1;
       const id=bi>=0?`${date.toDateString()}-${bi}`:`cx-${key}-${index}`;
@@ -502,12 +509,13 @@ function shiftsForDate(date){
       else if(timesChanged&&!['covered','swapped','hol','sick','unpaid','unavailable'].includes(merged.type))merged.type='modified';
       return merged;
     });
+    return regular.concat(oneOffShiftsForDate(date));
   }
   return BASE.filter(b=>b.day===di).map(b=>{
     const bi=BASE.indexOf(b),id=`${date.toDateString()}-${bi}`;
     const effective=effectiveBaseShift(bi,date);
     return {...b,...effective,start:effective.s,end:effective.e,id,day:di,origIdx:bi,...(sOv[id]||{})};
-  });
+  }).concat(oneOffShiftsForDate(date));
 }
 function isUnavailable(shift){return shift.type!=='restricted'&&(!shift.staff||shift.staff==='(unassigned)'||['cover','unavailable'].includes(shift.type));}
 function shiftCategory(shift){
@@ -515,6 +523,7 @@ function shiftCategory(shift){
   if(isUnavailable(shift))return ['scv','Cover needed'];
   if(shift.type==='covered')return ['scd','Covered'];
   if(shift.type==='swapped')return ['ssw','Swapped'];
+  if(shift.type==='adhoc')return ['smd','Additional shift'];
   if(shift.type==='modified')return ['smd','Modified'];
   return ['sbn',''];
 }
@@ -541,6 +550,16 @@ function drawWeek(){
     const span=Math.max(max-min,1);
     html+=`<div><div class="dhead${isToday?' tdcol':''}" title="${safeText(displayDate(date))}"><div class="dn">${DAYS[day]}</div><div class="dd">${isToday?`<span class="tdnum">${date.getDate()}</span>`:date.getDate()}</div></div><div class="tl" style="height:${height}px">`;
     if(!shifts.length)html+='<div style="padding:18px 3px;text-align:center;font-size:10px;color:var(--muted)">No shifts</div>';
+    // Give overlapping shifts separate lanes so extra cover remains visible.
+    const lanes=[],positions=[];
+    for(let index=0;index<shifts.length;index++){
+      const s=shifts[index],a=shiftTime(s.s||s.start);
+      let b=shiftTime(s.e||s.end);if(b<a)b+=24;
+      let lane=lanes.findIndex(t=>t<=a);
+      if(lane<0){lane=lanes.length;lanes.push(b);}else lanes[lane]=b;
+      positions[index]=lane;
+    }
+    const laneCount=Math.max(1,lanes.length);
     for(let index=0;index<shifts.length;index++){
       const s=shifts[index];const start=shiftTime(s.s||s.start);let end=shiftTime(s.e||s.end);if(end<start)end+=24;
       const top=((start-min)/span)*height;const blockHeight=Math.max(((end-start)/span)*height-2,22);
@@ -548,7 +567,7 @@ function drawWeek(){
       const displayName=s.type==='restricted'?'Manager-managed':(isUnavailable(s)?'Cover needed':(s.staff||'Unassigned'));
       const uniqueId=`${day}_${index}`;
       shiftDetails.set(uniqueId,{...s,_displayDate:new Date(date)});
-      html+=`<button type="button" class="sb ${klass}" data-shift="${uniqueId}" style="top:${top.toFixed(1)}px;height:${blockHeight.toFixed(1)}px;text-align:left;font-family:inherit;width:calc(100% - 2px)" aria-label="${safeText(displayName)} shift"><div class="sname">${safeText(displayName)}</div>${blockHeight>35?`<div class="stime">${safeText(formatTime(s.s||s.start))}–${safeText(formatTime(s.e||s.end))}</div>`:''}${blockHeight>52&&tag?`<span class="stag ${klass==='scd'?'tcd':klass==='ssw'?'tw':klass==='smd'?'tm':'tc'}">${safeText(tag)}</span>`:''}</button>`;
+      html+=`<button type="button" class="sb ${klass}" data-shift="${uniqueId}" style="top:${top.toFixed(1)}px;height:${blockHeight.toFixed(1)}px;text-align:left;font-family:inherit;left:calc(${(100*positions[index]/laneCount).toFixed(2)}% + 1px);right:auto;width:calc(${(100/laneCount).toFixed(2)}% - 2px)" aria-label="${safeText(displayName)} shift"><div class="sname">${safeText(displayName)}</div>${blockHeight>35?`<div class="stime">${safeText(formatTime(s.s||s.start))}–${safeText(formatTime(s.e||s.end))}</div>`:''}${blockHeight>52&&tag?`<span class="stag ${klass==='scd'?'tcd':klass==='ssw'?'tw':klass==='smd'?'tm':'tc'}">${safeText(tag)}</span>`:''}</button>`;
     }
     html+='</div></div>';
   }
@@ -574,7 +593,7 @@ async function loadSchedule(){
     if(data.staff.some(s=>typeof s.name!=='string')||data.base.some(s=>!Number.isInteger(s.day)||typeof s.s!=='string'||typeof s.e!=='string'||typeof s.staff!=='string')){throw new Error('Invalid schedule fields.');}
     STAFF=data.staff.map(s=>({name:s.name}));
     BASE=data.base;BASE_CHANGES=data.baseChanges;
-    dOv=data.dOv;sOv=data.sOv;
+    dOv=data.dOv;sOv=data.sOv;adHoc=data.adHoc||{};
     dataLoaded=true;drawWeek();
   }catch(error){console.error('Rota schedule load error:',error);displayError('We could not load the verified schedule. No example or cached shift data will be shown.');}
 }
@@ -848,7 +867,7 @@ async function loadAdminReport(){
     if(!data||!Array.isArray(data.staff)||!Array.isArray(data.base)||!data.hol)throw new Error('Invalid report data');
     adminReportData=data;
     // The admin report may include extra shift assignments that are hidden on the public rota.
-    STAFF=data.staff;BASE=data.base;BASE_CHANGES=data.baseChanges||[];dOv=data.dOv||{};sOv=data.sOv||{};
+    STAFF=data.staff;BASE=data.base;BASE_CHANGES=data.baseChanges||[];dOv=data.dOv||{};sOv=data.sOv||{};adHoc=data.adHoc||{};
     renderAdminReport();
   }catch(_error){status.textContent='Unable to load the administrator report. Please retry.';}
 }
@@ -857,6 +876,31 @@ let adminControlsWs=weekStart(today);
 let adminExchangeWeekA=weekStart(today);
 let adminExchangeWeekB=(()=>{const d=weekStart(today);d.setDate(d.getDate()+7);return d;})();
 function adminEditDate(day){return `${day.getFullYear()}-${String(day.getMonth()+1).padStart(2,'0')}-${String(day.getDate()).padStart(2,'0')}`;}
+function adminOneOffPanel(){
+  const available=STAFF.filter(s=>s&&typeof s.name==='string');
+  const opts=available.map(s=>`<option value="${safeText(s.name)}">${safeText(s.name)}</option>`).join('');
+  const list=[];
+  for(let i=0;i<7;i++){
+    const day=new Date(adminControlsWs);day.setDate(day.getDate()+i);
+    const iso=adminEditDate(day);
+    const shifts=(Array.isArray(adHoc[iso])?adHoc[iso]:[]).slice().sort((a,b)=>String(a.s).localeCompare(String(b.s)));
+    for(const s of shifts){
+      const entryOpts=available.map(x=>`<option value="${safeText(x.name)}" ${s.staff===x.name?'selected':''}>${safeText(x.name)}</option>`).join('');
+      list.push(`<form class="admin-edit-shift" data-oneoff-id="${safeText(s.id)}" data-oneoff-date="${safeText(iso)}"><strong>${safeText(displayDate(day))}</strong><label>Staff<select name="staff" required>${entryOpts}</select></label><label>Start<input name="start" type="time" value="${safeText(s.s)}" required></label><label>Finish<input name="end" type="time" value="${safeText(s.e)}" required></label><label>Note<input name="note" maxlength="160" value="${safeText(s.note||'')}"></label><button class="auth-btn" type="submit">Save</button><button type="button" class="nb" data-oneoff-delete="${safeText(s.id)}" data-oneoff-date="${safeText(iso)}">Delete</button></form>`);
+    }
+  }
+  return `<div class="admin-report-section"><h3>Additional / ad-hoc shifts</h3>`+
+    `<p class="admin-edit-note">Extra one-off shifts do not replace your recurring pattern. Different staff may work overlapping shifts. One person cannot be double-booked. Additional shifts count towards scheduled payroll hours.</p>`+
+    `<form id="adminOneOffAdd" class="staff-mgmt-form"><label>Date<input name="date" type="date" value="${adminEditDate(adminControlsWs)}" required></label>`+
+    `<label>Staff<select name="staff" required>${opts}</select></label>`+
+    `<label>Start<input name="start" type="time" value="14:00" required></label>`+
+    `<label>Finish<input name="end" type="time" value="16:30" required></label>`+
+    `<label>Note (optional)<input name="note" maxlength="160" placeholder="e.g. Event cover"></label>`+
+    `<button class="auth-btn" type="submit" ${!available.length?'disabled':''}>Add shift</button></form>`+
+    `<p id="adminOneOffFeedback" role="status" aria-live="polite"></p>`+
+    `<h4>Extra shifts · ${safeText(weekLabel(adminControlsWs))}</h4>`+
+    `<div class="admin-controls-grid">${list.join('')||'<p>No additional shifts in this week.</p>'}</div></div>`;
+}
 function adminEditPanel(){
   const controls=[];
   const staffOptions=(value)=>`<option value="">Unassigned / cover needed</option>`+
@@ -907,7 +951,7 @@ function adminEditPanel(){
   const exchangeWeekPicker=(side,ws)=>`<div class="admin-exchange-week-picker"><button type="button" class="nb" data-exchange-week="${side}" data-exchange-delta="-1" aria-label="Previous week">&#8592;</button><span>${safeText(weekLabel(ws))}</span><button type="button" class="nb" data-exchange-week="${side}" data-exchange-delta="1" aria-label="Next week">&#8594;</button><input type="date" data-exchange-date="${side}" value="${adminEditDate(ws)}" aria-label="Choose week for shift ${side}"></div>`;
   const exchangeForm=`<div class="admin-exchange-card"><h4 style="margin:0 0 5px">Exchange two shifts · any future weeks</h4><form id="adminExchangeForm" class="admin-edit-shift"><div class="admin-exchange-choice"><strong>First shift</strong>${exchangeWeekPicker('A',adminExchangeWeekA)}<select name="first" required>${exchangeSlotsA.join('')}</select></div><div class="admin-exchange-choice"><strong>Second shift</strong>${exchangeWeekPicker('B',adminExchangeWeekB)}<select name="second" required>${exchangeSlotsB.join('')}</select></div><button class="auth-btn" type="submit" ${!exchangeSlotsA.length||!exchangeSlotsB.length?'disabled':''}>Exchange shifts</button></form><p class="admin-edit-note">Choose a different week for each shift as needed. Exchanges only work for eligible future assignments; pending offers, cover and leave restrictions still apply. To correct a previous week, use the individual Shift Editor below.</p></div>`;
   const navigator=`<div class="admin-week-toolbar"><div class="admin-week-title">Editing week: ${safeText(weekLabel(adminControlsWs))}</div><div class="admin-week-buttons"><button type="button" class="nb" data-admin-week="-1" aria-label="Previous editing week">&#8592; Previous</button><button type="button" class="nb" data-admin-week="0">This week</button><button type="button" class="nb" data-admin-week="1" aria-label="Next editing week">Next &#8594;</button><label style="font-size:10px">Jump to date <input type="date" id="adminWeekJump" value="${adminEditDate(adminControlsWs)}" aria-label="Jump to an editing week"></label></div></div>`;
-  return `<div class="admin-report-section"><h3>Administrator controls</h3><p class="admin-report-notice">Administrator edits are securely saved and audited. Previous weeks may be corrected through the shift editor. Direct exchanges are available for eligible future shifts only.</p><p id="adminEditFeedback" role="status" aria-live="polite"></p><h4>Pending leave decisions</h4>${pending.join('')||'<p>No pending leave decisions.</p>'}${navigator}${exchangeForm}<h4 style="margin:8px 0">Edit shifts · ${safeText(weekLabel(adminControlsWs))}</h4><div class="admin-controls-grid">${controls.join('')||'<p>No eligible shifts this week.</p>'}</div></div>`;
+  return `<div class="admin-report-section"><h3>Administrator controls</h3><p class="admin-report-notice">Administrator edits are securely saved and audited. Previous weeks may be corrected through the shift editor. Direct exchanges are available for eligible future shifts only.</p><p id="adminEditFeedback" role="status" aria-live="polite"></p><h4>Pending leave decisions</h4>${pending.join('')||'<p>No pending leave decisions.</p>'}${navigator}${exchangeForm}${adminOneOffPanel()}<h4 style="margin:8px 0">Edit shifts · ${safeText(weekLabel(adminControlsWs))}</h4><div class="admin-controls-grid">${controls.join('')||'<p>No eligible shifts this week.</p>'}</div></div>`;
 }
 
 function adminHolidayAllowancePanel(names){
@@ -1040,6 +1084,23 @@ authElement('adminReportContent').addEventListener('change',e=>{
   form.elements.end.value=effective.e;
 });
 
+let adminOneOffBusy=false;
+async function submitAdminOneOff(operation,payload){
+  if(adminOneOffBusy||!adminSessionToken)return;
+  adminOneOffBusy=true;
+  const status=authElement('adminOneOffFeedback');
+  if(status)status.textContent='Saving one-off shift…';
+  try{
+    const {response,data}=await authRequest('admin-write',{operation,payload},adminSessionToken);
+    if(!response.ok||data?.success!==true){
+      if(status)status.textContent='Not saved: '+String(data?.error||'Server rejected the change.');
+      return;
+    }
+    await loadSchedule();await loadAdminReport();
+    const next=authElement('adminOneOffFeedback');if(next)next.textContent='One-off shift saved. Rota and payroll refreshed.';
+  }catch(_err){if(status)status.textContent='Could not save. Check connection and try again.';}
+  finally{adminOneOffBusy=false;}
+}
 let adminEditBusy=false;
 async function submitAdminEdit(operation,payload){
   if(adminEditBusy||!adminSessionToken)return;
@@ -1061,6 +1122,23 @@ async function submitAdminEdit(operation,payload){
   finally{adminEditBusy=false;}
 }
 authElement('adminReportContent').addEventListener('submit',event=>{
+  const oneOffAdd=event.target.closest('#adminOneOffAdd');
+  const oneOffEdit=event.target.closest('form[data-oneoff-id]');
+  if(oneOffAdd||oneOffEdit){
+    event.preventDefault();
+    const f=oneOffAdd||oneOffEdit;const d=new FormData(f);
+    const payload={date:oneOffEdit?f.dataset.oneoffDate:String(d.get('date')||''),
+      staff:String(d.get('staff')||''),start:String(d.get('start')||''),
+      end:String(d.get('end')||''),note:String(d.get('note')||'')};
+    if(oneOffEdit)payload.id=f.dataset.oneoffId;
+    if(!payload.date||!payload.staff||!payload.start||!payload.end||payload.end<=payload.start){
+      const status=authElement('adminOneOffFeedback');if(status)status.textContent='Check the staff, date and shift times.';
+      return;
+    }
+    if(!confirm(`${oneOffEdit?'Update':'Add'} this one-off shift for ${payload.staff} on ${payload.date}?`))return;
+    submitAdminOneOff(oneOffEdit?'ad_hoc_update':'ad_hoc_add',payload);
+    return;
+  }
   const exchange=event.target.closest('#adminExchangeForm');
   if(exchange){
     event.preventDefault();const values=new FormData(exchange);
@@ -1080,6 +1158,12 @@ authElement('adminReportContent').addEventListener('submit',event=>{
   submitAdminEdit('edit_shift',payload);
 });
 authElement('adminReportContent').addEventListener('click',event=>{
+  const del=event.target.closest('button[data-oneoff-delete]');
+  if(del){
+    const payload={date:del.dataset.oneoffDate,id:del.dataset.oneoffDelete};
+    if(!confirm('Permanently remove this additional shift from the live rota?'))return;
+    submitAdminOneOff('ad_hoc_delete',payload);return;
+  }
   const exNav=event.target.closest('button[data-exchange-week]');
   if(exNav){
     const side=exNav.dataset.exchangeWeek;
@@ -1322,8 +1406,20 @@ function staffRenderDashboard(){
     return {hrs:hrs.toFixed(1),shifts};
   }
   const current=scheduledHours(weekBegin), last=scheduledHours(priorWeek);
-  mine.sort((a,b)=>a.date.localeCompare(b.date));
-  const next=mine[0]||null;
+  // Upcoming-shift display includes ad-hoc shifts; staff self-service forms
+  // still use only supported recurring slots with a valid base_index.
+  const myUpcoming=[];
+  for(let k=0;k<100;k++){
+    const day=new Date(today);day.setDate(today.getDate()+k);
+    if(day>new Date(today.getFullYear(),today.getMonth()+3,today.getDate()))break;
+    for(const sh of shiftsForDate(day)){
+      if(sh.staff===staffSessionName && !['hol','unpaid','sick','cover','unavailable'].includes(sh.type))
+        myUpcoming.push({date:adminEditDate(day),type:sh.type||'Scheduled',
+          text:`${displayDate(day)} ${sh.s||sh.start}–${sh.e||sh.end}`});
+    }
+  }
+  myUpcoming.sort((a,b)=>a.date.localeCompare(b.date)||a.text.localeCompare(b.text));
+  const next=myUpcoming[0]||null;
   const entitlement=(BASE.filter(b=>b.staff===staffSessionName).reduce((n,b)=>{
     const t=shiftTime(b.e)-shiftTime(b.s);return n+(t>=0?t:t+24);
   },0)*4)+reportN(h.contractProrata)+reportN(h.adjBaked)+reportN(h.adj);
@@ -1339,7 +1435,7 @@ function staffRenderDashboard(){
   const stat=(label,value,detail)=>`<div class="staff-stat"><div class="staff-stat-label">${safeText(label)}</div><div class="staff-stat-number">${safeText(value)}</div><div class="staff-stat-detail">${safeText(detail)}</div></div>`;
   let content=`<div class="staff-stats">${stat('This week',current.hrs+' hrs',current.shifts+' scheduled shifts')}${stat('Last week',last.hrs+' hrs','Scheduled, not confirmed worked')}${stat('Holiday remaining',holidayLeft.toFixed(1)+' hrs','Indicative; confirm with admin')}${stat('Next shift',next?displayDateValue(next.date):'None',next?next.text:'No scheduled upcoming shift')}</div>`;
   content+=`<div class="admin-report-section" id="staffNotificationsSection" tabindex="-1"><h3>Notifications & upcoming activity</h3>${notices.join('')||'<p>No new shift offers or outstanding requests.</p>'}${available.length?'<button type="button" class="staff-alert-action" data-staff-jump="staffCoverSection">View shifts available to claim</button>':''}${otherOffers.length?'<button type="button" class="staff-alert-action" data-staff-jump="staffSwapsSection">View swap offers</button>':''}</div>`;
-  content+=`<div class="admin-report-section staff-upcoming"><h3>My upcoming shifts</h3>${mine.length?mine.slice(0,7).map(x=>`<div class="mrow"><span>${safeText(x.text)}</span><span>${safeText(x.type||'Scheduled')}</span></div>`).join('')+(mine.length>7?`<details class="staff-more"><summary>Show ${mine.length-7} more upcoming shifts</summary>${mine.slice(7).map(x=>`<div class="mrow"><span>${safeText(x.text)}</span><span>${safeText(x.type||'Scheduled')}</span></div>`).join('')}</details>`:''):'No shifts in the next three months.'}</div>`;
+  content+=`<div class="admin-report-section staff-upcoming"><h3>My upcoming shifts</h3>${myUpcoming.length?myUpcoming.slice(0,7).map(x=>`<div class="mrow"><span>${safeText(x.text)}</span><span>${safeText(x.type||'Scheduled')}</span></div>`).join('')+(myUpcoming.length>7?`<details class="staff-more"><summary>Show ${myUpcoming.length-7} more upcoming shifts</summary>${myUpcoming.slice(7).map(x=>`<div class="mrow"><span>${safeText(x.text)}</span><span>${safeText(x.type||'Scheduled')}</span></div>`).join('')}</details>`:''):'No shifts in the next three months.'}</div>`;
   content+=`<div class="admin-report-section" id="staffCoverSection" tabindex="-1"><h3>Shift cover · Available to claim</h3>${available.length?`<p class="admin-edit-note">${available.length} shift${available.length===1?'':'s'} available in the next three months.</p><div class="staff-cover-list">${available.map(x=>`<article class="staff-cover-card"><div class="staff-cover-info"><span class="staff-cover-date">${safeText(displayDateValue(x.date))}</span><span class="staff-cover-times">${safeText(x.text.split(' ').slice(-1).join(' '))}</span><span class="staff-cover-tag">Cover needed</span></div><button type="button" class="auth-btn" data-staff-claim="${safeText(x.date+'|'+x.base_index)}" aria-label="Claim shift ${safeText(x.text)}">Claim</button></article>`).join('')}</div>`:'<p>No cover shifts currently available.</p>'}</div>`;
   const colleagueOptions=STAFF.filter(s=>s.name!==staffSessionName).map(s=>`<option value="${safeText(s.name)}">${safeText(s.name)}</option>`).join('');
   content+=`<div class="admin-report-section" id="staffSwapOfferSection" tabindex="-1"><h3>Offer a shift swap</h3><form id="staffSwapOfferForm"><div class="auth-field"><label>My shift (next three months)</label><select name="shift" required>${ownOpts}</select></div><div class="auth-field"><label>Who should see this offer?</label><select name="target_staff"><option value="">All colleagues</option>${colleagueOptions}</select></div><button class="auth-btn" ${!eligibleMine.length?'disabled':''}>Offer shift for exchange</button><p id="staffSwapOfferFeedback" class="staff-inline-feedback" role="status" aria-live="polite"></p></form><p class="admin-edit-note">If you choose a colleague, only they can respond. They must offer one of their own available shifts for you to approve.</p></div>`;
