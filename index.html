@@ -810,6 +810,43 @@ function adminWeeklyShiftGrid(){
   }
   return `<div class="payroll-seven-day">${days.join('')}</div>`;
 }
+function adminSwapDateFromKey(key){
+  const m=/^[A-Za-z]{3} ([A-Za-z]{3}) (\d{2}) (20\d{2})-\d{1,3}$/.exec(String(key));
+  if(!m)return null;
+  const month=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'].indexOf(m[1]);
+  if(month<0)return null;
+  const day=new Date(Number(m[3]),month,Number(m[2]));
+  if(day.getFullYear()!==Number(m[3])||day.getMonth()!==month||day.getDate()!==Number(m[2]))return null;
+  return day;
+}
+function adminUpcomingSwapsPanel(){
+  const ovs=adminReportData?.sOv||{};
+  const entries=Object.entries(ovs).filter(([key,s])=>{
+    const d=adminSwapDateFromKey(key);
+    return d && d.getTime()>new Date().setHours(23,59,59,999) && s?.type==='swapped' &&
+      typeof s?.staff==='string' && typeof s?.origStaff==='string';
+  }).map(([key,s])=>({key,shift:s,date:adminSwapDateFromKey(key)}));
+  entries.sort((a,b)=>a.date-b.date||a.key.localeCompare(b.key));
+  const done=new Set(),pairs=[],unmatched=[];
+  for(const a of entries){
+    if(done.has(a.key))continue;
+    const candidates=entries.filter(b=>b.key!==a.key && !done.has(b.key) &&
+      a.shift.staff===b.shift.origStaff && a.shift.origStaff===b.shift.staff);
+    if(candidates.length===1){
+      const b=candidates[0];
+      const reverse=entries.filter(c=>c.key!==b.key&&!done.has(c.key)&&
+        b.shift.staff===c.shift.origStaff&&b.shift.origStaff===c.shift.staff);
+      if(reverse.length===1){done.add(a.key);done.add(b.key);pairs.push([a,b]);continue;}
+    }
+    unmatched.push(a);
+  }
+  const fmt=x=>`${safeText(displayDate(x.date))} · ${safeText(x.shift.origStaff)} → ${safeText(x.shift.staff)}`;
+  const list=pairs.map(([a,b])=>`<div class="mrow admin-swap-row"><div><strong>${fmt(a)}</strong><br><strong>${fmt(b)}</strong></div><button type="button" class="sbtn sr" data-revert-first="${safeText(a.key)}" data-revert-second="${safeText(b.key)}">Revert both</button></div>`).join('');
+  const remaining=unmatched.length?`<p class="admin-edit-note">${unmatched.length} swapped shift(s) cannot be paired unambiguously. These are shown below for review; use the existing Shift Editor for manual corrections.</p>${unmatched.map(x=>`<div class="mrow">${fmt(x)}</div>`).join('')}`:'';
+  const outstanding=(adminReportData?.swpBrd||[]).filter(x=>x&&x.id&&x.shiftId);
+  const pending=outstanding.length?`<details><summary>${outstanding.length} outstanding swap offer(s), not yet completed</summary>${outstanding.map(x=>`<div class="mrow">${safeText(x.staff)} · ${safeText(x.dateStr||x.shiftId)} · ${safeText((x.vols||[]).length)} response(s)</div>`).join('')}</details>`:'';
+  return `<section class="admin-report-section"><h3>Upcoming shift swaps</h3><p class="admin-edit-note">Completed swaps are grouped into matching pairs. Reverting restores both original staff assignments in one secure, audited operation. Past dates cannot be reversed here.</p><p id="adminSwapRevertFeedback" role="status" aria-live="polite"></p>${list||'<p>No unambiguous upcoming swap pairs.</p>'}${remaining}${pending}</section>`;
+}
 function renderAdminReport(){
   if(!adminReportVisible||!adminSessionToken)return;
   const status=authElement('adminReportStatus');
@@ -839,6 +876,7 @@ function renderAdminReport(){
   authElement('adminReportContent').innerHTML=
     `<div class="admin-report-summary">${cards.join('')||'<p>No payable hours recorded for this week.</p>'}</div>`+
     `<p class="admin-report-notice payroll-note">Payroll total = scheduled worked hours (including the additional paid half-hour for qualifying shifts) + approved paid holiday hours + administrator-confirmed payable sick hours. Unpaid leave is excluded. Pending leave and unverified historical entries are not counted. Confirm actual attendance, sickness eligibility, premiums and past deductions before using these figures to pay wages.</p>`+
+    adminUpcomingSwapsPanel()+
     section('Seven-day shift overview',adminWeeklyShiftGrid())+
     section('Weekly hours & payroll',reportTable(['Staff','Shifts','Worked','Paid leave','Unpaid leave','Sick recorded','Sick pay','Payroll total'],hrsRows))+
     sickForm+
@@ -1158,6 +1196,14 @@ authElement('adminReportContent').addEventListener('submit',event=>{
   submitAdminEdit('edit_shift',payload);
 });
 authElement('adminReportContent').addEventListener('click',event=>{
+  const revert=event.target.closest('button[data-revert-first]');
+  if(revert){
+    const first=revert.dataset.revertFirst,second=revert.dataset.revertSecond;
+    if(!first||!second)return;
+    if(!confirm('Restore the original staff assignments for BOTH of these future shifts? This updates the live rota and is recorded in the audit log.'))return;
+    submitAdminEdit('revert_swap',{first,second});
+    return;
+  }
   const del=event.target.closest('button[data-oneoff-delete]');
   if(del){
     const payload={date:del.dataset.oneoffDate,id:del.dataset.oneoffDelete};
