@@ -287,6 +287,32 @@ body{font-family:'Syne',sans-serif;background:#f4f7fc;color:#0a1e3d}
 .payroll-note{margin:0 0 14px}
 @media(max-width:800px){.payroll-seven-day{grid-template-columns:repeat(7,minmax(130px,1fr))}}
 @media print{.payroll-seven-day{grid-template-columns:repeat(7,minmax(85px,1fr));overflow:visible}.payroll-day{break-inside:avoid}}
+
+
+/* v15.38.2 — compact, accessible administrator accordions */
+#adminReportContent details.admin-accordion{padding:0;overflow:visible}
+#adminReportContent details.admin-accordion>summary{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;padding:13px 15px;font:700 13px 'Syne',sans-serif;color:var(--navy);user-select:none}
+#adminReportContent details.admin-accordion>summary::-webkit-details-marker{display:none}
+#adminReportContent details.admin-accordion>summary::after{content:'';display:inline-block;width:7px;height:7px;flex-shrink:0;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg);transition:transform .16s ease}
+#adminReportContent details.admin-accordion[open]>summary::after{transform:rotate(225deg)}
+#adminReportContent details.admin-accordion>summary:hover{background:var(--surf)}
+#adminReportContent details.admin-accordion>summary:focus-visible{outline:2px solid var(--gold);outline-offset:-3px}
+#adminReportContent .admin-accordion-body{padding:0 14px 14px;overflow-x:auto}
+#adminReportContent details.admin-accordion[open]>summary{border-bottom:1px solid var(--border);margin-bottom:12px}
+@media print{#adminReportContent details.admin-accordion>summary::after{display:none}}
+
+/* v15.38.1 — compact individual swap cards, directly beneath Leave Requests */
+.admin-swap-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:9px;margin-top:9px}
+.admin-swap-card{border:1px solid var(--border);border-radius:8px;background:var(--surf);padding:11px;display:flex;flex-direction:column;gap:8px;min-width:0}
+.admin-swap-card-head{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:11px;color:var(--navy)}
+.admin-swap-tag{font-size:10px;color:var(--text2);background:#fff;border:1px solid var(--border);padding:3px 6px;border-radius:999px;white-space:nowrap}
+.admin-swap-shifts{display:flex;flex-direction:column;gap:5px}
+.admin-swap-shift{display:flex;flex-direction:column;gap:3px;padding:7px 9px;border-radius:5px;background:#fff;font-size:11px;line-height:1.4}
+.admin-swap-shift span{color:var(--text2)}
+.admin-swap-card .sbtn{align-self:flex-start;margin-top:auto}
+.admin-swap-card-review{border-color:var(--gbrd);background:var(--gbg)}
+.admin-swap-help,.admin-swap-warning,.admin-swap-empty{font-size:11px;line-height:1.5;color:var(--text2)}
+.admin-swap-warning{margin:5px 0 7px;color:var(--amb)}
 </style>
 <style>
   .preview-flag{font-size:11px;font-weight:700;color:#0a1e3d;background:#f0c060;padding:7px 10px;border-radius:6px}
@@ -821,9 +847,11 @@ function adminSwapDateFromKey(key){
 }
 function adminUpcomingSwapsPanel(){
   const ovs=adminReportData?.sOv||{};
+  const endToday=new Date();endToday.setHours(23,59,59,999);
+  // Only upcoming swapped shifts belong here. Historic unmatched entries never trigger a warning.
   const entries=Object.entries(ovs).filter(([key,s])=>{
     const d=adminSwapDateFromKey(key);
-    return d && d.getTime()>new Date().setHours(23,59,59,999) && s?.type==='swapped' &&
+    return d && d.getTime()>endToday.getTime() && s?.type==='swapped' &&
       typeof s?.staff==='string' && typeof s?.origStaff==='string';
   }).map(([key,s])=>({key,shift:s,date:adminSwapDateFromKey(key)}));
   entries.sort((a,b)=>a.date-b.date||a.key.localeCompare(b.key));
@@ -840,12 +868,14 @@ function adminUpcomingSwapsPanel(){
     }
     unmatched.push(a);
   }
-  const fmt=x=>`${safeText(displayDate(x.date))} · ${safeText(x.shift.origStaff)} → ${safeText(x.shift.staff)}`;
-  const list=pairs.map(([a,b])=>`<div class="mrow admin-swap-row"><div><strong>${fmt(a)}</strong><br><strong>${fmt(b)}</strong></div><button type="button" class="sbtn sr" data-revert-first="${safeText(a.key)}" data-revert-second="${safeText(b.key)}">Revert both</button></div>`).join('');
-  const remaining=unmatched.length?`<p class="admin-edit-note">${unmatched.length} swapped shift(s) cannot be paired unambiguously. These are shown below for review; use the existing Shift Editor for manual corrections.</p>${unmatched.map(x=>`<div class="mrow">${fmt(x)}</div>`).join('')}`:'';
+  const shiftLine=x=>`<div class="admin-swap-shift"><strong>${safeText(displayDate(x.date))}</strong><span>${safeText(x.shift.origStaff)} → ${safeText(x.shift.staff)}</span></div>`;
+  const cards=pairs.map(([a,b])=>`<article class="admin-swap-card"><div class="admin-swap-card-head"><strong>Completed swap</strong><span class="admin-swap-tag">2 shifts</span></div><div class="admin-swap-shifts">${shiftLine(a)}${shiftLine(b)}</div><button type="button" class="sbtn sr" data-revert-first="${safeText(a.key)}" data-revert-second="${safeText(b.key)}">Revert both shifts</button></article>`).join('');
+  const review=unmatched.map(x=>`<article class="admin-swap-card admin-swap-card-review"><div class="admin-swap-card-head"><strong>Needs manual review</strong><span class="admin-swap-tag">Unmatched</span></div>${shiftLine(x)}<p class="admin-swap-help">Use the Shift Editor to correct this assignment. Its matching exchange cannot be verified.</p></article>`).join('');
   const outstanding=(adminReportData?.swpBrd||[]).filter(x=>x&&x.id&&x.shiftId);
-  const pending=outstanding.length?`<details><summary>${outstanding.length} outstanding swap offer(s), not yet completed</summary>${outstanding.map(x=>`<div class="mrow">${safeText(x.staff)} · ${safeText(x.dateStr||x.shiftId)} · ${safeText((x.vols||[]).length)} response(s)</div>`).join('')}</details>`:'';
-  return `<section class="admin-report-section"><h3>Upcoming shift swaps</h3><p class="admin-edit-note">Completed swaps are grouped into matching pairs. Reverting restores both original staff assignments in one secure, audited operation. Past dates cannot be reversed here.</p><p id="adminSwapRevertFeedback" role="status" aria-live="polite"></p>${list||'<p>No unambiguous upcoming swap pairs.</p>'}${remaining}${pending}</section>`;
+  const pending=outstanding.map(x=>`<article class="admin-swap-card"><div class="admin-swap-card-head"><strong>Pending swap offer</strong><span class="admin-swap-tag">${safeText((x.vols||[]).length)} response(s)</span></div><div class="admin-swap-shift"><strong>${safeText(x.staff||'Staff')}</strong><span>${safeText(displayDateValue(x.dateStr||x.shiftId))}</span></div></article>`).join('');
+  const summary=unmatched.length?`<p class="admin-swap-warning">${unmatched.length} upcoming swapped shift(s) could not be paired confidently. Review the individual cards below.</p>`:'';
+  const empty=!(cards||review||pending)?'<p class="admin-swap-empty">No upcoming swaps or outstanding offers.</p>':'';
+  return `<section class="admin-report-section admin-swaps-section"><h3>Upcoming shift swaps</h3><p id="adminSwapRevertFeedback" role="status" aria-live="polite"></p>${summary}<div class="admin-swap-cards">${cards}${review}${pending}</div>${empty}</section>`;
 }
 function renderAdminReport(){
   if(!adminReportVisible||!adminSessionToken)return;
@@ -870,22 +900,58 @@ function renderAdminReport(){
     }
     (Array.isArray(h.sick)?h.sick:[]).forEach(r=>sickRows.push([name,displayDateValue(r.dateFrom||r.date||'—'),String(r.dateUntil||'—'),(r.hours==null?'—':reportN(r.hours).toFixed(1)),String(r.status||'Logged')]));
   });
+  // Remember which administrator sections were open before a data refresh.
+  const previouslyOpen = new Set([...authElement('adminReportContent').querySelectorAll('details[data-admin-panel][open]')].map(el=>el.dataset.adminPanel));
   const section=(title,content)=>`<div class="admin-report-section"><h3>${safeText(title)}</h3>${content}</div>`;
   const sickOptions=names.map(n=>`<option value="${safeText(n)}">${safeText(n)}</option>`).join('');
   const sickForm=`<div class="admin-report-section"><h3>Confirm payable sick hours</h3><p class="admin-edit-note">Sickness recorded on the rota does not automatically establish sick-pay entitlement. Enter the approved payable hours for the selected Friday–Thursday payroll week. Zero means no sick hours added to payroll.</p><form id="adminPayrollSickForm" class="admin-edit-shift"><label>Staff <select name="staff" required>${sickOptions}</select></label><label>Payable sick hours <input type="number" name="hours" min="0" max="168" step="0.1" required value="${safeText(reportN(hol[names[0]]?.payrollSick?.[adminEditDate(ws)]).toFixed(1))}"></label><button class="auth-btn">Save sick pay hours</button></form></div>`;
   authElement('adminReportContent').innerHTML=
     `<div class="admin-report-summary">${cards.join('')||'<p>No payable hours recorded for this week.</p>'}</div>`+
-    `<p class="admin-report-notice payroll-note">Payroll total = scheduled worked hours (including the additional paid half-hour for qualifying shifts) + approved paid holiday hours + administrator-confirmed payable sick hours. Unpaid leave is excluded. Pending leave and unverified historical entries are not counted. Confirm actual attendance, sickness eligibility, premiums and past deductions before using these figures to pay wages.</p>`+
-    adminUpcomingSwapsPanel()+
     section('Seven-day shift overview',adminWeeklyShiftGrid())+
+    `<p class="admin-report-notice payroll-note">Payroll total = scheduled worked hours (including the additional paid half-hour for qualifying shifts) + approved paid holiday hours + administrator-confirmed payable sick hours. Unpaid leave is excluded. Pending leave and unverified historical entries are not counted. Confirm actual attendance, sickness eligibility, premiums and past deductions before using these figures to pay wages.</p>`+
     section('Weekly hours & payroll',reportTable(['Staff','Shifts','Worked','Paid leave','Unpaid leave','Sick recorded','Sick pay','Payroll total'],hrsRows))+
     sickForm+
     section('Holiday balances',reportTable(['Staff','Allowance','Taken','Remaining'],leaveRows))+
     adminHolidayAllowancePanel(names)+
     `<div class="admin-report-section admin-leave-history"><h3>Leave requests</h3><div class="admin-leave-scroll">${reportTable(['Staff','Type','Status','From','To','Hours'],requests)}</div></div>`+
+    adminUpcomingSwapsPanel()+
     section('Sickness records',reportTable(['Staff','From','To','Hours','Status'],sickRows))+
     adminEditPanel()+adminManagementPanel();
+  // Keep the payroll cards and seven-day overview visible. Convert only the
+  // other top-level report sections to native keyboard-accessible accordions.
+  const host=authElement('adminReportContent');
+  const reportSections=[...host.children].filter(el=>el.classList.contains('admin-report-section'));
+  for(const oldSection of reportSections){
+    const heading=oldSection.querySelector(':scope > h3');
+    if(!heading || heading.textContent.trim()==='Seven-day shift overview')continue;
+    const label=heading.textContent.trim();
+    const panelId=label.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+    const details=document.createElement('details');
+    details.className=oldSection.className+' admin-accordion';
+    details.dataset.adminPanel=panelId;
+    details.open=previouslyOpen.has(panelId);
+    const summary=document.createElement('summary');
+    summary.textContent=label;
+    const body=document.createElement('div');
+    body.className='admin-accordion-body';
+    heading.remove();
+    while(oldSection.firstChild)body.appendChild(oldSection.firstChild);
+    details.append(summary,body);
+    oldSection.replaceWith(details);
+  }
 }
+
+// Expand collapsed report sections temporarily when printing the payroll report.
+let adminPrintWasClosed=[];
+window.addEventListener('beforeprint',()=>{
+  const host=authElement('adminReportContent');
+  adminPrintWasClosed=[...host.querySelectorAll('details.admin-accordion:not([open])')];
+  for(const panel of adminPrintWasClosed)panel.open=true;
+});
+window.addEventListener('afterprint',()=>{
+  for(const panel of adminPrintWasClosed)if(panel.isConnected)panel.open=false;
+  adminPrintWasClosed=[];
+});
 
 async function loadAdminReport(){
   if(!adminSessionToken)return;
