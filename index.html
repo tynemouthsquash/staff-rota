@@ -1078,13 +1078,14 @@ function adminManagementPanel(){
     const current=p.is_active!==false;
     const disabled=current && BASE.some((b,i)=>effectiveBaseStaff(i,new Date())===p.name);
     return `<div class="staff-mgmt-row"><strong>${safeText(p.name)}</strong><span>${current?'Active':'Inactive'}</span>`+
+      `<button type="button" class="nb" data-manage-name="${safeText(p.name)}" data-manage-act="reset_pin" ${!current?'disabled title="Reactivate the staff account before resetting its PIN"':''}>Reset PIN</button>`+
       `<button type="button" class="nb" data-manage-name="${safeText(p.name)}" data-manage-act="${current?'deactivate':'reactivate'}" ${disabled?'disabled title="Reassign default shifts before deactivating"':''}>${current?'Deactivate':'Reactivate'}</button></div>`;
   }).join('');
   const options=STAFF.map(s=>`<option value="${safeText(s.name)}" ${s.name===effectiveBaseStaff(0,new Date())?'selected':''}>${safeText(s.name)}</option>`).join('');
   const slots=BASE.map((b,i)=>`<option value="${i}">${['Mon','Tue','Wed','Thu','Fri','Sat','Sun'][b.day]||'Day'} · ${safeText(b.s)}–${safeText(b.e)} · ${safeText(b.staff)}</option>`).join('');
   return `<section class="admin-report-section"><h3>Manage staff</h3><div class="staff-mgmt-list">${rows}</div>`+
     `<form id="adminNewStaff" class="staff-mgmt-form"><label>New staff member <input name="name" maxlength="60" required placeholder="Full name"></label><button class="auth-btn">Add staff &amp; issue setup code</button></form>`+
-    `<p class="admin-edit-note">Reassign default recurring shifts before deactivating a staff member. Historical payroll records stay intact.</p>`+
+    `<p class="admin-edit-note">Reset PIN invalidates the existing PIN and signs that staff member out. Give the one-time setup code privately; it expires after seven days. Reassign default recurring shifts before deactivating a staff member. Historical payroll records stay intact.</p>`+
     `<p id="adminStaffMgmtFeedback" role="status" aria-live="polite"></p></section>`+
     `<section class="admin-report-section"><h3>Default weekly shift pattern</h3>`+
     `<p class="admin-edit-note">Changes begin on the effective date. Earlier weeks are preserved. Existing shift-specific overrides keep priority.</p>`+
@@ -1166,6 +1167,10 @@ authElement('adminReportContent').addEventListener('submit',e=>{
 authElement('adminReportContent').addEventListener('click',e=>{
   const b=e.target.closest('button[data-manage-act]');if(!b)return;
   const name=b.dataset.manageName,action=b.dataset.manageAct;
+  if(action==='reset_pin'){
+    if(!confirm('Reset '+name+'\'s PIN? Their current PIN and all signed-in sessions will stop working immediately. You must pass them a one-time setup code privately.'))return;
+    adminManageRequest('staff_reset_pin',{name});return;
+  }
   if(!confirm((action==='deactivate'?'Deactivate ':'Reactivate ')+name+'?'))return;
   adminManageRequest('staff_'+action,{name});
 });
