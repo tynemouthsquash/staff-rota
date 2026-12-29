@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- TSC Staff Rota v15.40 - managed bank holidays and archived leave -->
+<!-- TSC Staff Rota v15.40.1 - automatic bank holiday payroll and opening times -->
 <html lang="en">
 <head>
 <meta charset="UTF-8">
@@ -193,11 +193,11 @@ body{font-family:'Syne',sans-serif;background:#f4f7fc;color:#0a1e3d}
 .admin-edit-note{font-size:11px;color:var(--amb);padding:8px 0}
 #adminEditFeedback{font-size:11px;color:var(--navy2);font-weight:700;margin:8px 0}
 
-/* v15.40 bank holiday and leave archive */
+/* v15.40.1 bank holiday and leave archive */
 .leave-archive{margin-top:14px;border:1px solid var(--border);border-radius:7px;padding:10px}
 .leave-archive summary{cursor:pointer;font-size:12px;font-weight:700;color:var(--navy)}
 .leave-archive .admin-leave-scroll{margin-top:10px}
-#adminBankDay,#adminBankAbsence{padding:10px 0}
+
 /* v15.32 personalised account snapshot */
 .staff-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:0 0 16px}
 .staff-stat{background:#fff;border:1px solid var(--border);border-top:3px solid var(--gold);border-radius:9px;padding:14px}
@@ -318,6 +318,18 @@ body{font-family:'Syne',sans-serif;background:#f4f7fc;color:#0a1e3d}
 .admin-swap-card-review{border-color:var(--gbrd);background:var(--gbg)}
 .admin-swap-help,.admin-swap-warning,.admin-swap-empty{font-size:11px;line-height:1.5;color:var(--text2)}
 .admin-swap-warning{margin:5px 0 7px;color:var(--amb)}
+
+.bank-opening{position:absolute;top:0;left:0;right:0;text-align:center;font-size:9px;color:var(--navy);line-height:18px;background:#e7eefb}
+.bank-closed{padding:12px 3px;text-align:center;font-weight:700;font-size:10px;color:var(--muted);background:#eff2f7;border-radius:5px}
+.bank-day-note{font-size:10px;color:var(--muted);margin:0 0 5px}
+.bank-opening-list{display:grid;gap:6px;margin:10px 0}
+.bank-opening-row{display:grid;grid-template-columns:minmax(130px,1fr) auto auto;align-items:center;gap:10px;padding:9px;border:1px solid var(--border);border-radius:7px;background:var(--surf)}
+.bank-opening-row div{display:grid;gap:3px}.bank-opening-row span{font-size:10px;color:var(--muted)}
+.bank-opening-row label{font-size:10px;display:flex;align-items:center;gap:5px}
+.bank-opening-row input{min-width:90px;padding:5px;border:1px solid var(--border);border-radius:5px;font:inherit}
+.bank-opening-row .auth-btn{white-space:nowrap;margin:0}
+@media(max-width:520px){.bank-opening-row{grid-template-columns:1fr auto;gap:5px}.bank-opening-row div{grid-column:1/-1}}
+
 </style>
 <style>
   .preview-flag{font-size:11px;font-weight:700;color:#0a1e3d;background:#f0c060;padding:7px 10px;border-radius:6px}
@@ -370,11 +382,11 @@ body{font-family:'Syne',sans-serif;background:#f4f7fc;color:#0a1e3d}
 .admin-edit-note{font-size:11px;color:var(--amb);padding:8px 0}
 #adminEditFeedback{font-size:11px;color:var(--navy2);font-weight:700;margin:8px 0}
 
-/* v15.40 bank holiday and leave archive */
+/* v15.40.1 bank holiday and leave archive */
 .leave-archive{margin-top:14px;border:1px solid var(--border);border-radius:7px;padding:10px}
 .leave-archive summary{cursor:pointer;font-size:12px;font-weight:700;color:var(--navy)}
 .leave-archive .admin-leave-scroll{margin-top:10px}
-#adminBankDay,#adminBankAbsence{padding:10px 0}
+
 /* v15.32 personalised account snapshot */
 .staff-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:0 0 16px}
 .staff-stat{background:#fff;border:1px solid var(--border);border-top:3px solid var(--gold);border-radius:9px;padding:14px}
@@ -470,10 +482,43 @@ const today = new Date();today.setHours(0,0,0,0);
 let ws = weekStart(today);
 let BASE=[], BASE_CHANGES=[], dOv={}, sOv={}, adHoc={}, STAFF=[];
 let bankHolidays=[],bankHolidayOpening={},bankHolidayCalendarStale=false;
-let adminBankDate='';
+// First Friday of payroll week 39 (2026/27). Earlier payroll retains v15.40
+// rules unless an administrator explicitly saves a historical opening time.
+const BANK_AUTO_FROM='2026-12-25';
+const isChristmasClosure=iso=>/-12-(25|26)$/.test(iso);
 const bankHolidayByDate=()=>new Map(bankHolidays.map(e=>[e.date,e]));
 const bankConfig=(date)=>adminReportData?.bankHolidayConfig?.[date]||null;
 const bankConfigured=(date)=>bankConfig(date)?.enabled===true;
+function bankDayPolicy(iso){
+  const cfg=bankHolidayOpening[iso]||bankConfig(iso)||{};
+  const christmas=isChristmasClosure(iso);
+  const official=bankHolidayByDate().has(iso)&&!christmas;
+  const automatic=(christmas||official)&&(iso>=BANK_AUTO_FROM||cfg.auto_payroll===true);
+  const opening=/^([01]\d|2[0-3]):[0-5]\d$/.test(cfg.opening||'')?cfg.opening:'16:00';
+  return {christmas,official,automatic,opening,closed:christmas};
+}
+// Projection only: never rewrite the recurring schedule or shift IDs.
+function bankProjectShift(date,shift){
+  const policy=bankDayPolicy(adminEditDate(date));
+  if(policy.closed)return null;
+  if(!policy.automatic)return shift;
+  const start=shift.s||shift.start,end=shift.e||shift.end;
+  const a=shiftTime(start),b0=shiftTime(end),b=b0<a?b0+24:b0;
+  const opening=shiftTime(policy.opening);
+  if(!Number.isFinite(a)||!Number.isFinite(b)||b<=Math.max(a,opening))return null;
+  if(a>=opening)return shift;
+  return {...shift,s:policy.opening,start:policy.opening,_bankClipped:true};
+}
+function visibleShiftsForDate(date){
+  return shiftsForDate(date).map(sh=>bankProjectShift(date,sh)).filter(Boolean);
+}
+function bankSelfServiceEligible(date,shift){
+  if(!(date instanceof Date)||Number.isNaN(date.getTime()))return false;
+  const projected=bankProjectShift(date,shift);
+  // The existing SQL leave/swap routines use the saved (not projected) times.
+  // Require the admin to align shortened shifts before self-service.
+  return !!projected&&!projected._bankClipped;
+}
 function bankShiftKey(s){
   if(Number.isInteger(s.origIdx)&&s.origIdx>=0)return 'base:'+s.origIdx;
   const m=/^adhoc-([a-f0-9]{32})$/.exec(String(s.id||''));
@@ -599,19 +644,19 @@ function drawWeek(){
     const isWeekend=di>=5;
     const dayIso=adminEditDate(date);
     const holiday=bankHolidayByDate().get(dayIso);
-    const openingSettings=bankHolidayOpening[dayIso]||{};
-    const physicallyClosed=/-12-(25|26)$/.test(dayIso);
-    const clubClosed=openingSettings.club_open===false ||
-      (physicallyClosed&&openingSettings.club_open!==true);
-    const bankHours=holiday?(clubClosed?'Club closed':'Opens '+(openingSettings.opening||'16:00')):'';
+    const policy=bankDayPolicy(dayIso);
+    const clubClosed=policy.closed;
+    const bankHours=clubClosed?'Club closed':holiday?'Opens '+policy.opening:'';
     const height=70*(isWeekend?3:2);
-    const shifts=shiftsForDate(date);
+    const shifts=visibleShiftsForDate(date);
     const starts=shifts.map(s=>shiftTime(s.s||s.start));
     const ends=shifts.map(s=>{const start=shiftTime(s.s||s.start),end=shiftTime(s.e||s.end);return end<start?end+24:end;});
     const min=starts.length?Math.min(...starts):12,max=ends.length?Math.max(...ends):23.5;
     const span=Math.max(max-min,1);
-    html+=`<div><div class="dhead${isToday?' tdcol':''}" title="${safeText(displayDate(date))}${holiday?' · '+safeText(holiday.title)+' · '+safeText(bankHours):''}"><div class="dn">${DAYS[day]}${holiday?' · BH':''}</div><div class="dd">${isToday?`<span class="tdnum">${date.getDate()}</span>`:date.getDate()}</div></div><div class="tl" style="height:${height}px">`;
-    if(!shifts.length)html+='<div style="padding:18px 3px;text-align:center;font-size:10px;color:var(--muted)">No shifts</div>';
+    html+=`<div><div class="dhead${isToday?' tdcol':''}" title="${safeText(displayDate(date))}${holiday?' · '+safeText(holiday.title)+' · '+safeText(bankHours):''}"><div class="dn">${DAYS[day]}${holiday&&!clubClosed?' · BH':''}</div><div class="dd">${isToday?`<span class="tdnum">${date.getDate()}</span>`:date.getDate()}</div></div><div class="tl" style="height:${height+(holiday&&!clubClosed?18:0)}px">`;
+    if(clubClosed)html+='<div class="bank-closed">Club closed</div>';
+    else if(holiday)html+=`<div class="bank-opening" aria-label="Bank holiday opening">Opens ${safeText(policy.opening)}</div>`;
+    if(!clubClosed&&!shifts.length)html+='<div style="padding:18px 3px;text-align:center;font-size:10px;color:var(--muted)">No shifts</div>';
     // Give overlapping shifts separate lanes so extra cover remains visible.
     const lanes=[],positions=[];
     for(let index=0;index<shifts.length;index++){
@@ -624,7 +669,7 @@ function drawWeek(){
     const laneCount=Math.max(1,lanes.length);
     for(let index=0;index<shifts.length;index++){
       const s=shifts[index];const start=shiftTime(s.s||s.start);let end=shiftTime(s.e||s.end);if(end<start)end+=24;
-      const top=((start-min)/span)*height;const blockHeight=Math.max(((end-start)/span)*height-2,22);
+      const top=((start-min)/span)*height+(holiday&&!clubClosed?18:0);const blockHeight=Math.max(((end-start)/span)*height-2,22);
       const [klass,tag]=shiftCategory(s);
       const displayName=s.type==='restricted'?'Manager-managed':(isUnavailable(s)?'Cover needed':(s.staff||'Unassigned'));
       const uniqueId=`${day}_${index}`;
@@ -774,11 +819,13 @@ function reportLeaveHours(start,end){
   if(!Number.isFinite(a)||!Number.isFinite(b0))return 0;
   return Math.round(((b0<a?b0+24:b0)-a)*100)/100;
 }
-function reportWeekKeyHours(keys){
+function reportWeekKeyHours(keys,{excludeClosure=false,allDates=false}={}){
   if(!Array.isArray(keys))return 0;
   const end=new Date(ws);end.setDate(end.getDate()+7);
   return keys.reduce((total,id)=>{
-    const date=reportDateFromId(id);if(!date||date<ws||date>=end)return total;
+    const date=reportDateFromId(id);if(!date||(!allDates&&(date<ws||date>=end)))return total;
+    const policy=bankDayPolicy(adminEditDate(date));
+    if(excludeClosure&&policy.automatic&&policy.closed)return total;
     const parts=String(id).split('-');const idx=Number(parts[parts.length-1]);
     const slot=BASE[idx];
     // Leave is scheduled time only; paid lunch applies to WORKED shifts.
@@ -786,62 +833,121 @@ function reportWeekKeyHours(keys){
     return total+(effective?reportLeaveHours(effective.s,effective.e):0);
   },0);
 }
+function rotaInterval(start,end){
+  const a=shiftTime(start),raw=shiftTime(end),b=raw<a?raw+24:raw;
+  return Number.isFinite(a)&&Number.isFinite(b)&&b>a?{a,b}:null;
+}
+function mergeRotaIntervals(slots,gap=0){
+  const merged=[];
+  for(const slot of slots.filter(Boolean).slice().sort((a,b)=>a.a-b.a)){
+    const prev=merged[merged.length-1];
+    if(prev&&slot.a<=prev.b+gap)prev.b=Math.max(prev.b,slot.b);
+    else merged.push({...slot});
+  }
+  return merged;
+}
+function payableRotaIntervals(slots,gap=0){
+  return mergeRotaIntervals(slots,gap).reduce((n,x)=>n+x.b-x.a+(x.b-x.a>=6.5-1e-9?0.5:0),0);
+}
+function overlapRotaHours(targets,actual){
+  return mergeRotaIntervals(targets).reduce((n,t)=>n+mergeRotaIntervals(actual).reduce((m,a)=>
+    m+Math.max(0,Math.min(t.b,a.b)-Math.max(t.a,a.a)),0),0);
+}
+function approvedLeaveForSlot(name,id){
+  const h=adminReportData?.hol?.[name]||{};
+  return ['req','upd'].some(k=>(Array.isArray(h[k])?h[k]:[]).some(r=>r?.status==='approved'&&(Array.isArray(r.shiftKeys)&&r.shiftKeys.includes(id)||Array.isArray(r.shiftIds)&&r.shiftIds.includes(id))));
+}
+function recordedSickForSlot(name,id){
+  const h=adminReportData?.hol?.[name]||{};
+  return (Array.isArray(h.sick)?h.sick:[]).some(r=>r?.status!=='cancelled'&&
+    (r?.shiftId===id||(Array.isArray(r?.shiftIds)&&r.shiftIds.includes(id))));
+}
+const nonWorkingShift=s=>['unavailable','cover','hol','unpaid','sick','restricted'].includes(s.type);
+const validRotaName=name=>typeof name==='string'&&name.trim()!==''&&name!=='(unassigned)'&&!name.startsWith('__')&&name!=='Rota Administrator';
+function rotaAttendees(s){
+  const main=validRotaName(s.staff)?[{name:s.staff,s:s.s||s.start,e:s.e||s.end}]:[];
+  const extra=(Array.isArray(s.extraStaff)?s.extraStaff:[]).map(ex=>typeof ex==='string'?
+    {name:ex,s:s.s||s.start,e:s.e||s.end}:
+    {name:ex?.name,s:ex?.s||s.s||s.start,e:ex?.e||s.e||s.end});
+  return [...main,...extra].filter(x=>validRotaName(x.name));
+}
 function reportShiftGroups(){
-  const groups={};const counts={};const details={};const bankPremium={};
-  const bankPending=[];
+  const hours=Object.create(null),counts=Object.create(null),details=Object.create(null),bankPremium=Object.create(null),bankAbsence=Object.create(null);
+  const bankPending=[],bankWarnings=[];
+  const add=(target,name,n)=>{if(n>0)target[name]=(target[name]||0)+n;};
   for(let i=0;i<7;i++){
     const day=new Date(ws);day.setDate(day.getDate()+i);
-    const shifts=shiftsForDate(day);
-    shifts.forEach(s=>{
-      if(['unavailable','cover','hol','unpaid','sick','restricted'].includes(s.type)||!s.staff||s.staff==='(unassigned)')return;
-      const iso=adminEditDate(day);
-      const managed=bankConfigured(iso);
-      const verified=managed?bankVerifiedShift(iso,s):null;
-      if(managed&&verified!=='worked'){
-        if(verified===null)bankPending.push(`${iso} · ${s.staff||'Unassigned'} · ${s.s||s.start}–${s.e||s.end}`);
-        return;
+    const iso=adminEditDate(day),policy=bankDayPolicy(iso),shifts=shiftsForDate(day);
+    const managed=!policy.automatic&&bankConfigured(iso);
+    const config=bankConfig(iso);
+    const worked=new Map(),protectedSlots=new Map();
+    const append=(map,name,interval)=>{if(!map.has(name))map.set(name,[]);map.get(name).push(interval);};
+    if(!(policy.automatic&&policy.closed)){
+      for(const s of shifts){
+        if(nonWorkingShift(s)||!validRotaName(s.staff))continue;
+        const verified=managed?bankVerifiedShift(iso,s):null;
+        if(managed&&verified!=='worked'){
+          if(verified===null)bankPending.push(`${iso} · ${s.staff} · ${s.s||s.start}–${s.e||s.end}`);
+          continue;
+        }
+        for(const x of rotaAttendees(s)){
+          if(policy.automatic&&(approvedLeaveForSlot(x.name,s.id)||recordedSickForSlot(x.name,s.id)))continue;
+          const raw=rotaInterval(x.s,x.e);if(!raw)continue;
+          const slot=policy.automatic?{a:Math.max(raw.a,shiftTime(policy.opening)),b:raw.b}:raw;
+          if(slot.b<=slot.a)continue;
+          append(worked,x.name,slot);
+          add(counts,x.name,1);
+          (details[x.name]??=[]).push({dayIndex:i,startMinutes:slot.a,label:`${displayDate(day)}: ${Math.floor(slot.a).toString().padStart(2,'0')}:${Math.round((slot.a%1)*60).toString().padStart(2,'0')}–${x.e}`});
+          // Retain the old per-assignment premium for already managed historic days.
+          if(managed)add(bankPremium,x.name,reportHrs(x.s,x.e));
+        }
       }
-      const attendees=[];
-      if(s.staff&&s.staff!=='(unassigned)')attendees.push({name:s.staff,s:s.s||s.start,e:s.e||s.end});
-      (Array.isArray(s.extraStaff)?s.extraStaff:[]).forEach(ex=>{
-        if(typeof ex==='string')attendees.push({name:ex,s:s.s||s.start,e:s.e||s.end});
-        else if(ex&&typeof ex.name==='string')attendees.push({name:ex.name,s:ex.s||s.s||s.start,e:ex.e||s.e||s.end});
-      });
-      attendees.forEach(x=>{
-        if(!x.s||!x.e)return;
-        (groups[x.name]??={})[i]??=[];
-        groups[x.name][i].push({s:x.s,e:x.e});
-        counts[x.name]=(counts[x.name]||0)+1;
-        if(managed){bankPremium[x.name]=(bankPremium[x.name]||0)+reportHrs(x.s,x.e);}
-        (details[x.name]??=[]).push({dayIndex:i, startMinutes:shiftTime(x.s), label:`${displayDate(day)}: ${x.s}–${x.e}`});
-      });
-    });
-  }
-  const hours={};
-  for(const [name,days] of Object.entries(groups)){
-    let total=0;
-    for(const slots of Object.values(days)){
-      const times=slots.map(x=>({a:shiftTime(x.s),b:shiftTime(x.e)})).filter(x=>Number.isFinite(x.a)&&Number.isFinite(x.b)).map(x=>({...x,b:x.b<x.a?x.b+24:x.b})).sort((a,b)=>a.a-b.a);
-      const merged=[];
-      times.forEach(x=>{
-        const last=merged[merged.length-1];
-        if(last&&x.a<=last.b+0.17)last.b=Math.max(last.b,x.b);
-        else merged.push({...x});
-      });
-      merged.forEach(x=>{const raw=x.b-x.a;total+=raw+(raw>=6.5?0.5:0);});
+      for(const [name,slots] of worked){
+        // Existing normal-day grouping tolerates a ten-minute gap. Automatic BH
+        // pay uses actual scheduled intervals, so gaps are not paid at double rate.
+        const pay=payableRotaIntervals(slots,policy.automatic?0:0.17);
+        add(hours,name,pay);
+        if(policy.automatic)add(bankPremium,name,pay);
+      }
     }
-    hours[name]=Math.round(total*100)/100;
-  }
-  const bankAbsence={};
-  for(let i=0;i<7;i++){
-    const day=new Date(ws);day.setDate(day.getDate()+i);
-    const iso=adminEditDate(day),config=bankConfig(iso);
-    if(!bankConfigured(iso))continue;
-    for(const [name,entry] of Object.entries(config.absences||{})){
-      bankAbsence[name]=(bankAbsence[name]||0)+Math.max(0,reportN(entry?.hours));
+    if(policy.automatic){
+      const di=day.getDay()===0?6:day.getDay()-1;
+      for(let idx=0;idx<BASE.length;idx++){
+        if(BASE[idx].day!==di)continue;
+        const normal=effectiveBaseShift(idx,day),interval=rotaInterval(normal.s,normal.e);
+        const id=`${day.toDateString()}-${idx}`;
+        const current=shifts.find(s=>s.origIdx===idx);
+        if(!interval||!validRotaName(normal.staff))continue;
+        // An ordinary BH protects contracted shifts affected by delayed opening.
+        // A later shift simply reassigned for unrelated reasons is not protected.
+        if(!policy.closed&&interval.a>=shiftTime(policy.opening))continue;
+        const normalName=normal.staff;
+        // Voluntary exchanges/cover are not a cancellation by the club.
+        if(!policy.closed&&current&&['swapped','covered','cover','hol','unpaid','sick','restricted'].includes(current.type))continue;
+        if(!policy.closed&&(approvedLeaveForSlot(normalName,id)||recordedSickForSlot(normalName,id)))continue;
+        if(policy.closed&&(approvedLeaveForSlot(normalName,id)||recordedSickForSlot(normalName,id)||['hol','unpaid','sick'].includes(current?.type)))
+          bankWarnings.push(`${iso} · ${normalName}: existing leave/sickness on Christmas closure; verify entitlement and any weekly sick pay.`);
+        append(protectedSlots,normalName,interval);
+      }
+      if(policy.closed){
+        for(const [name,h] of Object.entries(adminReportData?.hol||{})){
+          if(!validRotaName(name))continue;
+          const ids=[...(Array.isArray(h.req)?h.req:[]),...(Array.isArray(h.upd)?h.upd:[])].filter(r=>r?.status==='approved').flatMap(r=>Array.isArray(r.shiftKeys)?r.shiftKeys:[]);
+          const sickIds=(Array.isArray(h.sick)?h.sick:[]).filter(r=>r?.status!=='cancelled').flatMap(r=>r?.shiftIds||(r?.shiftId?[r.shiftId]:[]));
+          if([...ids,...sickIds].some(id=>{const d=reportDateFromId(id);return d&&adminEditDate(d)===iso;}))
+            bankWarnings.push(`${iso} · ${name}: existing leave/sickness on Christmas closure; verify entitlement and any weekly sick pay.`);
+        }
+      }
+      for(const [name,slots] of protectedSlots){
+        const raw=mergeRotaIntervals(slots).reduce((n,x)=>n+x.b-x.a,0);
+        add(bankAbsence,name,Math.max(0,raw-overlapRotaHours(slots,worked.get(name)||[])));
+      }
+    }else if(managed){
+      for(const [name,entry] of Object.entries(config.absences||{}))add(bankAbsence,name,Math.max(0,reportN(entry?.hours)));
     }
   }
-  return {hours,counts,details,bankPremium,bankAbsence,bankPending};
+  for(const target of [hours,bankPremium,bankAbsence])for(const name of Object.keys(target))target[name]=Math.round(target[name]*100)/100;
+  return {hours,counts,details,bankPremium,bankAbsence,bankPending,bankWarnings};
 }
 function reportTable(headers,rows){
   const th=headers.map(x=>`<th>${safeText(x)}</th>`).join('');
@@ -865,11 +971,19 @@ function reportPayrollWeek(name,h){
   // Legacy requests retain the existing shift-key-based calculation.
   const annual=(Array.isArray(h.req)?h.req:[]).filter(r=>r && r.status==='approved');
   const unpaidRequests=(Array.isArray(h.upd)?h.upd:[]).filter(r=>r && r.status==='approved');
-  const inWeek=r=>reportWeekKeyHours(r.shiftKeys)>0;
   const hasParts=r=>r.paidHours!==undefined && r.unpaidHours!==undefined;
-  const paid=annual.reduce((sum,r)=>sum+(hasParts(r)?(inWeek(r)?reportN(r.paidHours):0):reportWeekKeyHours(r.shiftKeys)),0);
-  const unpaid=unpaidRequests.reduce((sum,r)=>sum+(hasParts(r)?(inWeek(r)?reportN(r.unpaidHours):0):reportWeekKeyHours(r.shiftKeys)),0)
-    +annual.reduce((sum,r)=>sum+(hasParts(r)&&inWeek(r)?reportN(r.unpaidHours):0),0);
+  const portion=r=>{
+    const eligible=reportWeekKeyHours(r.shiftKeys,{excludeClosure:true});
+    if(!eligible)return 0;
+    const all=reportWeekKeyHours(r.shiftKeys,{allDates:true});
+    const containsClosure=adminEditDate(ws)>=BANK_AUTO_FROM&&(r.shiftKeys||[]).some(id=>{const d=reportDateFromId(id);if(!d)return false;const p=bankDayPolicy(adminEditDate(d));return p.automatic&&p.closed;});
+    // Preserve v15.40 explicit values for normal requests; only allocate a
+    // multi-date request proportionally if it intersects automatic closure.
+    return containsClosure&&all>0?eligible/all:1;
+  };
+  const paid=annual.reduce((sum,r)=>sum+(hasParts(r)?portion(r)*reportN(r.paidHours):reportWeekKeyHours(r.shiftKeys,{excludeClosure:true})),0);
+  const unpaid=unpaidRequests.reduce((sum,r)=>sum+(hasParts(r)?portion(r)*reportN(r.unpaidHours):reportWeekKeyHours(r.shiftKeys,{excludeClosure:true})),0)
+    +annual.reduce((sum,r)=>sum+(hasParts(r)?portion(r)*reportN(r.unpaidHours):0),0);
   const recordedSick=(Array.isArray(h.sick)?h.sick:[])
     .reduce((sum,r)=>sum+reportWeekKeyHours(r.shiftIds||(r.shiftId?[r.shiftId]:[])),0);
   const key=adminEditDate(ws);
@@ -880,8 +994,8 @@ function adminWeeklyShiftGrid(){
   const days=[];
   for(let i=0;i<7;i++){
     const day=new Date(ws);day.setDate(day.getDate()+i);
-    const shifts=shiftsForDate(day).slice().sort((a,b)=>shiftTime(a.s||a.start)-shiftTime(b.s||b.start));
-    const iso=adminEditDate(day),managed=bankConfigured(iso);
+    const shifts=visibleShiftsForDate(day).slice().sort((a,b)=>shiftTime(a.s||a.start)-shiftTime(b.s||b.start));
+    const iso=adminEditDate(day),policy=bankDayPolicy(iso),managed=!policy.automatic&&bankConfigured(iso);
     const rows=shifts.map(s=>{
       const kind=String(s.type||'');
       const cls=['hol','unpaid','sick'].includes(kind)?' leave':'',
@@ -889,10 +1003,11 @@ function adminWeeklyShiftGrid(){
       const label=kind==='unpaid'?'Unpaid leave':kind==='hol'?'Holiday':kind==='sick'?'Sickness':
         ['unavailable','cover','restricted'].includes(kind)||who==='(unassigned)'?'Cover needed':kind==='covered'?'Covered':'';
       const attendance=managed?bankVerifiedShift(iso,s):null;
-      const bhLabel=managed?(attendance==='worked'?' · BH double':attendance==='not_worked'?' · Not worked':' · BH unconfirmed'):'';
-      return `<div class="payroll-shift${cls}"><span class="payroll-shift-time">${safeText(s.s||s.start||'—')}–${safeText(s.e||s.end||'—')}</span><strong>${safeText(who)}</strong>${label||bhLabel?`<small>${safeText(label+bhLabel)}</small>`:''}</div>`;
+      const bhLabel=policy.automatic&&!policy.closed&&!nonWorkingShift(s)&&validRotaName(s.staff)?'BH double time':managed?(attendance==='worked'?'BH double':attendance==='not_worked'?'Not worked':'BH unconfirmed'):'';
+      const combined=[label,bhLabel].filter(Boolean).join(' · ');
+      return `<div class="payroll-shift${cls}"><span class="payroll-shift-time">${safeText(s.s||s.start||'—')}–${safeText(s.e||s.end||'—')}</span><strong>${safeText(who)}</strong>${label||bhLabel?`<small>${safeText(combined)}</small>`:''}</div>`;
     });
-    days.push(`<article class="payroll-day"><h4>${safeText(displayDate(day))}</h4>${rows.join('')||'<p>No shifts</p>'}</article>`);
+    days.push(`<article class="payroll-day"><h4>${safeText(displayDate(day))}</h4>${policy.closed?'<p class="bank-closed">Club closed</p>':(policy.official?`<p class="bank-day-note">Opens ${safeText(policy.opening)}</p>`:'')+(rows.join('')||'<p>No shifts</p>')}</article>`);
   }
   return `<div class="payroll-seven-day">${days.join('')}</div>`;
 }
@@ -984,56 +1099,35 @@ function adminPendingLeavePanel(){
   return pending.map(x=>x.html).join('')||'<p>No pending leave decisions.</p>';
 }
 function adminBankHolidayPanel(){
-  const dates=bankHolidays.filter(x=>x&&/^20\d{2}-\d{2}-\d{2}$/.test(x.date));
-  if(!dates.length)return `<div class="admin-report-section"><h3>Bank holiday management</h3><p>Official dates could not be retrieved. No new payroll calculations have been applied. Check the GOV.UK feed and reload.</p></div>`;
-  const selected=dates.some(x=>x.date===adminBankDate)?adminBankDate:dates[0].date;
-  const calendarEvent=dates.find(x=>x.date===selected);
-  const cfg=bankConfig(selected)||{};
-  const d=parseDate(selected);
-  const isChristmas=/-(12-25|12-26)$/.test(selected);
-  const isOpen=cfg.club_open!==undefined?cfg.club_open:!isChristmas;
-  const openAt=cfg.opening||'16:00';
-  const opts=dates.map(x=>`<option value="${safeText(x.date)}" ${x.date===selected?'selected':''}>${safeText(displayDateValue(x.date))} · ${safeText(x.title)}</option>`).join('');
-  const shifts=d?shiftsForDate(d):[];
-  const shiftList=shifts.map(sh=>{
-    const key=bankShiftKey(sh),start=sh.s||sh.start,end=sh.e||sh.end;
-    if(!key||!sh.staff||sh.staff==='(unassigned)'||
-       ['hol','unpaid','sick','restricted','unavailable','cover'].includes(sh.type))return '';
-    const st=bankVerifiedShift(selected,sh);
-    return `<form class="admin-edit-shift" data-bank-shift="${safeText(key)}">
-      <strong>${safeText(sh.staff)} · ${safeText(start)}–${safeText(end)}</strong>
-      <input type="hidden" name="staff" value="${safeText(sh.staff)}"><input type="hidden" name="start" value="${safeText(start)}"><input type="hidden" name="end" value="${safeText(end)}">
-      <label>Attendance <select name="status"><option value="" ${!st?'selected':''}>Unconfirmed</option><option value="worked" ${st==='worked'?'selected':''}>Worked, double time</option><option value="not_worked" ${st==='not_worked'?'selected':''}>Not worked</option></select></label>
-      <button class="auth-btn" ${!cfg.enabled?'disabled title="Save the day settings first"':''}>Confirm shift</button></form>`;
-  }).join('');
-  const absent=Object.entries(cfg.absences||{}).map(([name,entry])=>`<div class="admin-leave-item"><span>${safeText(name)} · ${safeText(reportN(entry.hours).toFixed(1))}h standard-rate paid absence ${entry.note?`· ${safeText(entry.note)}`:''}</span><button type="button" class="nb" data-bank-remove="${safeText(name)}">Remove</button></div>`).join('');
-  const staffOptions=STAFF.map(x=>`<option value="${safeText(x.name)}">${safeText(x.name)}</option>`).join('');
+  const dates=bankHolidays.filter(x=>x&&/^20\d{2}-\d{2}-\d{2}$/.test(x.date)&&!isChristmasClosure(x.date))
+    .slice().sort((a,b)=>a.date.localeCompare(b.date));
+  const currentWeek=adminEditDate(weekStart(today));
+  const row=x=>{
+    const cfg=bankConfig(x.date)||{};
+    const policy=bankDayPolicy(x.date);
+    const legacy=x.date<BANK_AUTO_FROM&&!policy.automatic;
+    const status=legacy?'Legacy payroll':cfg.enabled?'Saved':'Default';
+    return `<form class="bank-opening-row" data-bank-date="${safeText(x.date)}"><div><strong>${safeText(x.title)}</strong><span>${safeText(displayDateValue(x.date))} · ${safeText(status)}</span></div><label>Opens <input name="opening" type="time" value="${safeText(policy.opening)}" required aria-label="Opening time for ${safeText(displayDateValue(x.date))}"></label><button type="submit" class="auth-btn">${legacy?'Apply rule':'Save'}</button></form>`;
+  };
+  const current=dates.filter(x=>x.date>=currentWeek),archive=dates.filter(x=>x.date<currentWeek).reverse();
   return `<section class="admin-report-section"><h3>Bank holiday management</h3>
-    <p class="admin-edit-note">Dates are sourced from GOV.UK (England and Wales). Actual 25 and 26 December are closed; substitute bank holidays use normal 16:00 opening. Configure a date only when ready to confirm attendance and pay. Earlier payroll remains unchanged.</p>
-    ${bankHolidayCalendarStale?'<p class="admin-report-notice">Using previously verified government dates; live update unavailable.</p>':''}
-    <label>Bank holiday <select id="adminBankDate" style="max-width:100%;padding:7px">${opts}</select></label>
-    <p style="margin:8px 0">${safeText(calendarEvent?.title||'Bank holiday')} · ${safeText(displayDateValue(selected))}</p>
-    <form id="adminBankDay" class="admin-edit-shift"><label>Club <select name="club_open"><option value="true" ${isOpen?'selected':''}>Open</option><option value="false" ${!isOpen?'selected':''}>Closed</option></select></label>
-    <label>Normal opening <input name="opening" type="time" value="${safeText(openAt)}" required></label>
-    <button class="auth-btn">Save bank holiday settings</button></form>
-    <p class="admin-edit-note">Use Administrator Controls to adjust or split actual shifts. Opening settings do not automatically replace assignments. Once enabled, unconfirmed shifts are excluded from payroll until attendance is recorded.</p>
-    <h4>Confirm actual worked shifts</h4>${shifts.length?shiftList||'<p>No eligible assigned shifts.</p>':'<p>No scheduled shifts.</p>'}
-    <h4 style="margin:12px 0 4px">Standard-rate paid bank holiday absence</h4>
-    <p class="admin-edit-note">Record only staff whose normal shift was cancelled because of bank holiday arrangements. Enter scheduled duration without the additional paid lunch. These hours are not worked hours or annual leave.</p>
-    ${absent||'<p>No bank holiday paid absences recorded.</p>'}
-    <form id="adminBankAbsence" class="admin-edit-shift"><label>Staff<select name="staff" required>${staffOptions}</select></label>
-    <label>Payable hours<input name="hours" type="number" step="0.1" min="0.1" max="24" value="6.5" required></label>
-    <label>Reason<input name="note" maxlength="160" placeholder="Cancelled afternoon shift"></label>
-    <button class="auth-btn" ${!cfg.enabled?'disabled title="Save the day settings first"':''}>Save paid absence</button></form>
-    <p id="adminBankFeedback" role="status" aria-live="polite"></p></section>`;
+    <p class="admin-edit-note">Set the opening time only (default 16:00). Edit individual shifts and add cover under Administrator controls. Christmas Day and Boxing Day are always closed; substitute bank holidays are listed separately.</p>
+    ${bankHolidayCalendarStale?'<p class="admin-report-notice">GOV.UK calendar refresh unavailable. Using previously verified dates; check the calendar before finalising payroll.</p>':''}
+    <div class="bank-opening-list">${current.map(row).join('')||'<p>No current or upcoming official dates available.</p>'}</div>
+    ${archive.length?`<details class="leave-archive"><summary>Earlier bank holidays (${archive.length})</summary><div class="bank-opening-list">${archive.map(row).join('')}</div></details>`:''}
+    <p class="admin-edit-note">Edits are available for the whole current Friday–Thursday payroll week, including dates already passed. Applying the new rule to a pre-25 December 2026 date recalculates that day; review historical wages first.</p>
+    </section>`;
 }
-
+function payrollCardBreakdown(work,paid,sick,premium,absence){
+  return [['Worked',work],['Holiday',paid],['Sick pay',sick],['BH premium',premium],['BH absence',absence]]
+    .filter(([,value])=>Number(value.toFixed(1))>0).map(([label,value])=>`${label} ${value.toFixed(1)}`).join(' · ');
+}
 function renderAdminReport(){
   if(!adminReportVisible||!adminSessionToken)return;
   const status=authElement('adminReportStatus');
   if(!adminReportData){status.textContent='Load the administrator report to view private data.';authElement('adminReportContent').innerHTML='';return;}
   status.textContent=`Payroll week: ${weekLabel(ws)} (Friday–Thursday). Figures are scheduled estimates until checked against actual attendance and pay rules.`;
-  const {hours,counts,bankPremium,bankAbsence,bankPending}=reportShiftGroups();
+  const {hours,counts,bankPremium,bankAbsence,bankPending,bankWarnings}=reportShiftGroups();
   const hol=adminReportData.hol||{};
   const names=[...new Set([...STAFF.map(x=>x.name),...Object.keys(hours),...Object.keys(hol),...Object.keys(bankPremium),...Object.keys(bankAbsence)])].filter(n=>n!=='Rota Administrator' && !n.startsWith('__'));
   const hrsRows=[],leaveRows=[],requests=[],sickRows=[],cards=[];
@@ -1045,7 +1139,7 @@ function renderAdminReport(){
     const premium=bankPremium[name]||0,absence=bankAbsence[name]||0;
     const total=Math.round((work+paid+payableSick+premium+absence)*10)/10;
     hrsRows.push([name,String(counts[name]||0),work.toFixed(1),paid.toFixed(1),unpaid.toFixed(1),recordedSick.toFixed(1),payableSick.toFixed(1),premium.toFixed(1),absence.toFixed(1),total.toFixed(1)]);
-    if(total>0) cards.push(`<div class="rc payroll-card"><div class="rcn">${safeText(name)}</div><div class="rch">${safeText(total.toFixed(1))}<span> hrs</span></div><div class="rcl">Payroll total</div><div class="payroll-breakdown">Worked ${safeText(work.toFixed(1))} · Holiday ${safeText(paid.toFixed(1))} · Sick pay ${safeText(payableSick.toFixed(1))} · BH premium ${safeText(premium.toFixed(1))} · BH absence ${safeText(absence.toFixed(1))}</div></div>`);
+    if(total>0) cards.push(`<div class="rc payroll-card"><div class="rcn">${safeText(name)}</div><div class="rch">${safeText(total.toFixed(1))}<span> hrs</span></div><div class="rcl">Payroll total</div><div class="payroll-breakdown">${safeText(payrollCardBreakdown(work,paid,payableSick,premium,absence))}</div></div>`);
     leaveRows.push([name,bal.allowance.toFixed(1),bal.taken.toFixed(1),bal.remaining.toFixed(1)]);
     for(const kind of ['req','upd']){
       (Array.isArray(h[kind])?h[kind]:[]).forEach(r=>{
@@ -1069,8 +1163,10 @@ function renderAdminReport(){
   authElement('adminReportContent').innerHTML=
     `<div class="admin-report-summary">${cards.join('')||'<p>No payable hours recorded for this week.</p>'}</div>`+
     section('Seven-day shift overview',adminWeeklyShiftGrid())+
-    `<p class="admin-report-notice payroll-note">Payroll total = worked hours + approved paid holiday + confirmed sick pay + bank holiday premium + paid bank holiday absence. Double-time bank holiday shifts earn an additional 100% premium, including qualifying paid lunch. Unpaid leave is excluded. Bank holiday management must be explicitly configured and worked shifts confirmed before premium applies. Confirm actual attendance and pay before using these estimates for wages.</p>`+
-    (bankPending.length?`<p class="admin-report-notice">Unconfirmed bank holiday shifts this week (${bankPending.length}): ${safeText(bankPending.join(' | '))}. They are excluded from payroll until reviewed.</p>`:'')+
+    `<p class="admin-report-notice payroll-note">Payroll total = worked hours + approved paid holiday + confirmed sick pay + bank holiday premium + paid bank holiday absence. Double-time bank holiday shifts earn an additional 100% premium, including qualifying paid lunch. Unpaid leave is excluded. From payroll week 39 (25 December 2026), official bank holidays calculate automatically from the opening time and rota. Protected cancelled contractual hours are paid at standard rate without lunch. Christmas closures pay normal scheduled hours. Check actual attendance before using estimates for wages.</p>`+
+    (bankPending.length?`<p class="admin-report-notice">Legacy unconfirmed bank holiday shifts this week (${bankPending.length}): ${safeText(bankPending.join(' | '))}. They are excluded from payroll until reviewed.</p>`:'')+
+    (bankHolidayCalendarStale?'<p class="admin-report-notice">Bank holiday calendar could not be refreshed. Check official dates before using payroll estimates.</p>':'')+
+    (bankWarnings.length?`<p class="admin-report-notice">${safeText([...new Set(bankWarnings)].join(' | '))} Existing leave records and balances have not been changed.</p>`:'')+
     section('Weekly hours & payroll',reportTable(['Staff','Shifts','Worked','Paid leave','Unpaid leave','Sick recorded','Sick pay','BH premium','BH absence','Payroll total'],hrsRows))+
     sickForm+
     section('Holiday balances',reportTable(['Staff','Allowance','Taken','Remaining'],leaveRows))+
@@ -1137,10 +1233,7 @@ async function loadAdminReport(){
     STAFF=data.staff;BASE=data.base;BASE_CHANGES=data.baseChanges||[];dOv=data.dOv||{};sOv=data.sOv||{};adHoc=data.adHoc||{};
     bankHolidays=Array.isArray(data.bankHolidays)?data.bankHolidays:bankHolidays;
     bankHolidayCalendarStale=data.bankHolidayCalendarStale===true;
-    if(!adminBankDate||!bankHolidayByDate().has(adminBankDate)){
-      const future=bankHolidays.find(e=>e.date>=adminEditDate(today));
-      adminBankDate=future?.date||bankHolidays[bankHolidays.length-1]?.date||'';
-    }
+    bankHolidayOpening=Object.fromEntries(Object.entries(data.bankHolidayConfig||{}).filter(([,v])=>v?.enabled===true).map(([date,v])=>[date,{opening:v.opening,club_open:v.club_open,auto_payroll:v.auto_payroll}]));
     renderAdminReport();
   }catch(_error){status.textContent='Unable to load the administrator report. Please retry.';}
 }
@@ -1182,6 +1275,8 @@ function adminEditPanel(){
     const day=new Date(adminControlsWs);day.setDate(day.getDate()+i);
     const di=day.getDay()===0?6:day.getDay()-1;
     const key=dateKey(day,di);
+    const policy=bankDayPolicy(adminEditDate(day));
+    if(policy.closed&&policy.automatic){controls.push(`<div class="admin-edit-note">${safeText(displayDate(day))}: Club closed. Normal scheduled hours paid automatically.</div>`);continue;}
     if(adminReportData?.dOv?.[key]){
       controls.push(`<div class="admin-edit-note">${safeText(displayDate(day))}: custom shift structure — editing requires the advanced editor in a later update.</div>`);
       continue;
@@ -1202,7 +1297,7 @@ function adminEditPanel(){
       const di=day.getDay()===0?6:day.getDay()-1;
       if(adminReportData?.dOv?.[dateKey(day,di)])continue;
       for(const sh of shiftsForDate(day)){
-        if(day<today||sh.origIdx<0||!sh.staff||sh.staff==='(unassigned)'||
+        if(day<today||!bankSelfServiceEligible(day,sh)||sh.origIdx<0||!sh.staff||sh.staff==='(unassigned)'||
           ['hol','unpaid','sick','cover','unavailable','covered'].includes(sh.type))continue;
         const v=adminEditDate(day)+'|'+sh.origIdx;
         options.push(`<option value="${safeText(v)}">${safeText(displayDate(day))} · ${safeText(sh.staff)} · ${safeText(sh.s||sh.start)}–${safeText(sh.e||sh.end)}</option>`);
@@ -1215,7 +1310,7 @@ function adminEditPanel(){
   const exchangeWeekPicker=(side,ws)=>`<div class="admin-exchange-week-picker"><button type="button" class="nb" data-exchange-week="${side}" data-exchange-delta="-1" aria-label="Previous week">&#8592;</button><span>${safeText(weekLabel(ws))}</span><button type="button" class="nb" data-exchange-week="${side}" data-exchange-delta="1" aria-label="Next week">&#8594;</button><input type="date" data-exchange-date="${side}" value="${adminEditDate(ws)}" aria-label="Choose week for shift ${side}"></div>`;
   const exchangeForm=`<div class="admin-exchange-card"><h4 style="margin:0 0 5px">Exchange two shifts · any future weeks</h4><form id="adminExchangeForm" class="admin-edit-shift"><div class="admin-exchange-choice"><strong>First shift</strong>${exchangeWeekPicker('A',adminExchangeWeekA)}<select name="first" required>${exchangeSlotsA.join('')}</select></div><div class="admin-exchange-choice"><strong>Second shift</strong>${exchangeWeekPicker('B',adminExchangeWeekB)}<select name="second" required>${exchangeSlotsB.join('')}</select></div><button class="auth-btn" type="submit" ${!exchangeSlotsA.length||!exchangeSlotsB.length?'disabled':''}>Exchange shifts</button></form><p class="admin-edit-note">Choose a different week for each shift as needed. Exchanges only work for eligible future assignments; pending offers, cover and leave restrictions still apply. To correct a previous week, use the individual Shift Editor below.</p></div>`;
   const navigator=`<div class="admin-week-toolbar"><div class="admin-week-title">Editing week: ${safeText(weekLabel(adminControlsWs))}</div><div class="admin-week-buttons"><button type="button" class="nb" data-admin-week="-1" aria-label="Previous editing week">&#8592; Previous</button><button type="button" class="nb" data-admin-week="0">This week</button><button type="button" class="nb" data-admin-week="1" aria-label="Next editing week">Next &#8594;</button><label style="font-size:10px">Jump to date <input type="date" id="adminWeekJump" value="${adminEditDate(adminControlsWs)}" aria-label="Jump to an editing week"></label></div></div>`;
-  return `<div class="admin-report-section"><h3>Administrator controls</h3><p class="admin-report-notice">Administrator edits are securely saved and audited. Previous weeks may be corrected through the shift editor. Direct exchanges are available for eligible future shifts only.</p><p id="adminEditFeedback" role="status" aria-live="polite"></p>${navigator}${exchangeForm}${adminOneOffPanel()}<h4 style="margin:8px 0">Edit shifts · ${safeText(weekLabel(adminControlsWs))}</h4><div class="admin-controls-grid">${controls.join('')||'<p>No eligible shifts this week.</p>'}</div></div>`;
+  return `<div class="admin-report-section"><h3>Administrator controls</h3><p class="admin-report-notice">Administrator edits are securely saved and audited. Previous weeks may be corrected through the shift editor. For bank holidays, adjust the saved start and finish here. To cancel a morning/afternoon slot, keep the original staff member and set its finish at the opening time (or earlier); extend or add the working shift separately. Closed Christmas dates never show worked shifts. Direct exchanges are available for eligible future shifts only.</p><p id="adminEditFeedback" role="status" aria-live="polite"></p>${navigator}${exchangeForm}${adminOneOffPanel()}<h4 style="margin:8px 0">Edit shifts · ${safeText(weekLabel(adminControlsWs))}</h4><div class="admin-controls-grid">${controls.join('')||'<p>No eligible shifts this week.</p>'}</div></div>`;
 }
 
 function adminHolidayAllowancePanel(names){
@@ -1290,34 +1385,14 @@ async function adminManageRequest(operation,payload){
   finally{adminEditBusy=false;}
 }
 authElement('adminReportContent').addEventListener('submit',e=>{
-  const dayForm=e.target.closest('#adminBankDay');
+  const dayForm=e.target.closest('form[data-bank-date]');
   if(dayForm){
-    e.preventDefault();const d=new FormData(dayForm);
-    const payload={action:'set_day',date:adminBankDate,
-      club_open:d.get('club_open')==='true',opening:String(d.get('opening')||'16:00')};
-    if(!confirm('Save bank holiday arrangements for '+adminBankDate+'? Once enabled, unconfirmed shifts on this date are excluded from payroll estimates until you mark them as worked or not worked.'))return;
-    adminManageRequest('bank_holiday',payload);return;
-  }
-  const absentForm=e.target.closest('#adminBankAbsence');
-  if(absentForm){
-    e.preventDefault();const d=new FormData(absentForm);
-    const payload={action:'set_absence',date:adminBankDate,
-      staff:String(d.get('staff')||''),hours:Number(d.get('hours')),note:String(d.get('note')||'')};
-    if(!confirm('Record '+payload.hours+' standard-rate paid absence hours for '+payload.staff+'?'))return;
-    adminManageRequest('bank_holiday',payload);return;
-  }
-  const shiftForm=e.target.closest('[data-bank-shift]');
-  if(shiftForm){
-    e.preventDefault();const d=new FormData(shiftForm);
-    const status=String(d.get('status')||'');
-    if(!['worked','not_worked'].includes(status)){
-      alert('Choose Worked or Not worked to confirm this shift.');return;
-    }
-    const payload={action:'set_shift',date:adminBankDate,
-      shift_key:shiftForm.dataset.bankShift,status,
-      staff:String(d.get('staff')||''),start:String(d.get('start')||''),end:String(d.get('end')||'')};
-    if(!confirm('Confirm '+payload.staff+' '+status.replace('_',' ')+' on '+adminBankDate+'?'))return;
-    adminManageRequest('bank_holiday',payload);return;
+    e.preventDefault();const d=new FormData(dayForm),date=dayForm.dataset.bankDate;
+    const opening=String(d.get('opening')||'');
+    if(!bankHolidayByDate().has(date)||isChristmasClosure(date)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(opening))return;
+    const policy=bankDayPolicy(date);
+    if(date<BANK_AUTO_FROM&&!policy.automatic&&!confirm('Apply automatic bank holiday payroll to '+displayDateValue(date)+'? This may change previously calculated wages. Historical records are retained.'))return;
+    adminManageRequest('bank_holiday',{action:'set_opening',date,opening});return;
   }
   const sickForm=e.target.closest('#adminPayrollSickForm');
   if(sickForm){
@@ -1354,11 +1429,7 @@ authElement('adminReportContent').addEventListener('submit',e=>{
   adminManageRequest('pattern_change',payload);
 });
 authElement('adminReportContent').addEventListener('click',e=>{
-  const remove=e.target.closest('button[data-bank-remove]');
-  if(remove){
-    if(!confirm('Remove bank holiday paid absence for '+remove.dataset.bankRemove+'?'))return;
-    adminManageRequest('bank_holiday',{action:'remove_absence',date:adminBankDate,staff:remove.dataset.bankRemove});return;
-  }
+
   const b=e.target.closest('button[data-manage-act]');if(!b)return;
   const name=b.dataset.manageName,action=b.dataset.manageAct;
   if(action==='reset_pin'){
@@ -1369,11 +1440,7 @@ authElement('adminReportContent').addEventListener('click',e=>{
   adminManageRequest('staff_'+action,{name});
 });
 authElement('adminReportContent').addEventListener('change',e=>{
-  if(e.target?.id==='adminBankDate'){
-    const date=String(e.target.value||'');
-    if(bankHolidayByDate().has(date)){adminBankDate=date;renderAdminReport();}
-    return;
-  }
+
   if(e.target?.name==='staff' && e.target.closest('#adminPayrollSickForm')){
     const form=e.target.closest('#adminPayrollSickForm');
     form.elements.hours.value=reportN(adminReportData?.hol?.[e.target.value]?.payrollSick?.[adminEditDate(ws)]).toFixed(1);
@@ -1651,7 +1718,7 @@ function staffShiftList(){
     const di=date.getDay()===0?6:date.getDay()-1;
     if(dOv[dateKey(date,di)])continue;
     for(const s of shiftsForDate(date)){
-      if(s.origIdx<0)continue;
+      if(s.origIdx<0||!bankSelfServiceEligible(date,s))continue;
       rows.push({date:adminEditDate(date),base_index:s.origIdx,id:s.id,staff:s.staff,type:s.type||'',
         text:`${displayDate(date)} ${s.s||s.start}–${s.e||s.end}`});
     }
@@ -1709,14 +1776,14 @@ function staffRenderDashboard(){
     if(day>horizonOneOff)break;
     const date=adminEditDate(day);
     for(const entry of (Array.isArray(adHoc[date])?adHoc[date]:[])){
-      if(entry.staff==='(unassigned)' && entry.type==='unavailable' && /^[a-f0-9]{32}$/.test(entry.id||'') &&
+      if(bankSelfServiceEligible(day,entry)&&entry.staff==='(unassigned)' && entry.type==='unavailable' && /^[a-f0-9]{32}$/.test(entry.id||'') &&
          (i!==0 || entry.s>`${String(today.getHours()).padStart(2,'0')}:${String(today.getMinutes()).padStart(2,'0')}`))
         openOneOff.push({date,id:entry.id,s:entry.s,e:entry.e});
     }
   }
   const eligibleMine=mine.filter(x=>!['hol','unpaid','sick','unavailable','cover','swap','swapped'].includes(x.type));
   const ownOpts=eligibleMine.map(x=>`<option value="${safeText(x.date+'|'+x.base_index)}">${safeText(x.text)}</option>`).join('');
-  const offers=staffDashboardData.offers||[],h=staffDashboardData.hol||{};
+  const offers=(staffDashboardData.offers||[]).filter(o=>o.staff===staffSessionName||(parseDate(o.dateStr)&&bankSelfServiceEligible(parseDate(o.dateStr),o))),h=staffDashboardData.hol||{};
   const myOffers=offers.filter(o=>o.staff===staffSessionName),otherOffers=offers.filter(o=>o.staff!==staffSessionName&&o.dateStr>=adminEditDate(today));
   // Snapshot figures are calculated from published assignments, not attendance records.
   // The private leave balance comes only from the authenticated staff-dashboard endpoint.
@@ -1726,7 +1793,7 @@ function staffRenderDashboard(){
     let hrs=0,shifts=0;
     for(let k=0;k<7;k++){
       const day=dateAt(start,k);
-      for(const sh of shiftsForDate(day)){
+      for(const sh of visibleShiftsForDate(day)){
         if(sh.staff!==staffSessionName||['hol','unpaid','sick','cover','unavailable'].includes(sh.type))continue;
         hrs+=reportHrs(sh.s||sh.start,sh.e||sh.end);shifts++;
       }
@@ -1740,7 +1807,7 @@ function staffRenderDashboard(){
   for(let k=0;k<100;k++){
     const day=new Date(today);day.setDate(today.getDate()+k);
     if(day>new Date(today.getFullYear(),today.getMonth()+3,today.getDate()))break;
-    for(const sh of shiftsForDate(day)){
+    for(const sh of visibleShiftsForDate(day)){
       if(sh.staff===staffSessionName && !['hol','unpaid','sick','cover','unavailable'].includes(sh.type))
         myUpcoming.push({date:adminEditDate(day),type:sh.type||'Scheduled',
           text:`${displayDate(day)} ${sh.s||sh.start}–${sh.e||sh.end}`});
@@ -1786,6 +1853,12 @@ function staffRenderDashboard(){
 }
 function staffShiftActions(s){
   if(!staffSessionToken||s.origIdx<0||s.type==='restricted')return;
+  if(s._bankClipped){
+    const note=document.createElement('p');note.className='ibx';
+    note.textContent='Bank holiday hours are shortened. Ask the administrator to align the saved shift times before claiming, swapping or requesting leave.';
+    staffEl('shiftDetails').appendChild(note);return;
+  }
+  if(!bankSelfServiceEligible(s._displayDate,s))return;
   const date=adminEditDate(s._displayDate),id=s.origIdx;
   const own=s.staff===staffSessionName,unavailable=isUnavailable(s)||['hol','unpaid','sick'].includes(s.type);
   const actionDiv=document.createElement('div');actionDiv.className='ibx';
