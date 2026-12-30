@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- TSC Staff Rota v15.40.3 - automatic bank holiday payroll and opening times -->
+<!-- TSC Staff Rota v15.40.4 - automatic bank holiday payroll and opening times -->
 <html lang="en">
 <head>
 <meta charset="UTF-8">
@@ -193,7 +193,7 @@ body{font-family:'Syne',sans-serif;background:#f4f7fc;color:#0a1e3d}
 .admin-edit-note{font-size:11px;color:var(--amb);padding:8px 0}
 #adminEditFeedback{font-size:11px;color:var(--navy2);font-weight:700;margin:8px 0}
 
-/* v15.40.3 bank holiday and leave archive */
+/* v15.40.4 bank holiday and leave archive */
 .leave-archive{margin-top:14px;border:1px solid var(--border);border-radius:7px;padding:10px}
 .leave-archive summary{cursor:pointer;font-size:12px;font-weight:700;color:var(--navy)}
 .leave-archive .admin-leave-scroll{margin-top:10px}
@@ -324,7 +324,12 @@ body{font-family:'Syne',sans-serif;background:#f4f7fc;color:#0a1e3d}
 .bank-day-note{font-size:10px;color:var(--muted);margin:0 0 5px}
 .bh-highlight{outline:2px solid #c69a31;outline-offset:-2px;border-radius:7px}
 .bh-work{border:1.5px solid #c69a31!important;background:#fff8e5!important}
-.bh-no-pay{background:#edf0f5!important;border:1px dashed #98a4b5!important;color:#566278!important}.bh-no-pay .stag{background:#e2e6ee;color:#566278}.bh-absence .stag{background:#e9dfca;color:#544725}.bh-absence{border:1px dashed #b6a477!important;background:#f5f2e9!important;color:#4c4536!important}
+/* Muted non-working blocks, with readable names and controls. */
+.bh-no-pay{background:#edf0f5!important;border:1px dashed #98a4b5!important;color:#566278!important}.bh-no-pay .stag{background:#e2e6ee;color:#566278}
+.bh-absence{border:1px dashed #c5cad2!important;background:#e6e8ec!important;color:#586270!important}
+.bh-absence .sname,.bh-absence .stime,.bh-absence .payroll-shift-time{color:#586270}
+.bh-absence .bh-work-check{color:var(--text)}
+.bh-work .stag{background:#f3e5bc;color:#785a17}
 .bh-closed-banner{position:absolute;top:0;left:0;right:0;height:23px;padding:3px;box-sizing:border-box}
 .bh-work-check{display:flex;align-items:flex-start;gap:4px;font-size:9px;line-height:1.2;margin-top:3px;cursor:pointer}
 .bh-work-check input{margin:0;accent-color:#9b711c;flex-shrink:0}
@@ -390,7 +395,7 @@ body{font-family:'Syne',sans-serif;background:#f4f7fc;color:#0a1e3d}
 .admin-edit-note{font-size:11px;color:var(--amb);padding:8px 0}
 #adminEditFeedback{font-size:11px;color:var(--navy2);font-weight:700;margin:8px 0}
 
-/* v15.40.3 bank holiday and leave archive */
+/* v15.40.4 bank holiday and leave archive */
 .leave-archive{margin-top:14px;border:1px solid var(--border);border-radius:7px;padding:10px}
 .leave-archive summary{cursor:pointer;font-size:12px;font-weight:700;color:var(--navy)}
 .leave-archive .admin-leave-scroll{margin-top:10px}
@@ -444,8 +449,8 @@ body{font-family:'Syne',sans-serif;background:#f4f7fc;color:#0a1e3d}
       <div class="leg"><div class="ld" style="background:var(--gnbg);border:1px dashed var(--gnbrd)"></div>Covered</div>
       <div class="leg"><div class="ld" style="background:var(--ambbg);border:1px dashed var(--ambbrd)"></div>Swapped</div>
       <div class="leg"><div class="ld" style="background:#e8f0fa;border:2px solid var(--gold)"></div>Modified</div>
-      <div class="leg"><div class="ld" style="background:#fff8e5;border:1.5px solid #c69a31"></div>BH working shift</div>
-      <div class="leg"><div class="ld" style="background:#f5f2e9;border:1px dashed #b6a477"></div>BH absence / closed</div>
+      <div class="leg"><div class="ld" style="background:#fff8e5;border:1.5px solid #c69a31"></div>Bank Holiday</div>
+      <div class="leg"><div class="ld" style="background:#e6e8ec;border:1px dashed #c5cad2"></div>Not required / club closed</div>
       <div class="leg"><div class="ld" style="background:#edf0f5;border:1px dashed #98a4b5"></div>Before opening (not paid)</div>
     </div>
   </div>
@@ -633,6 +638,29 @@ function bankDisplayShifts(date){
   }
   return result.sort((a,b)=>shiftTime(a.s||a.start)-shiftTime(b.s||b.start));
 }
+// Consolidate only the two contiguous paid absence blocks belonging to a
+// cancelled regular shift, for the staff-facing weekly rota. Admin retains
+// the split and the original checkbox; payroll uses the unmodified source.
+function staffWeekDisplayShifts(date){
+  const shifts=bankDisplayShifts(date),removed=new Set(),merged=new Map();
+  for(const cancelled of shifts){
+    if(!cancelled._bankAbsence||cancelled._bankNoPay||!cancelled._bankToggle||
+       !bankSlotCancelled(date,cancelled._bankToggle))continue;
+    const normal=effectiveBaseShift(cancelled._bankToggle.origIdx,date);
+    const previous=shifts.find(s=>!removed.has(s)&&s!==cancelled&&s._bankAbsence&&!s._bankNoPay&&!s._bankToggle&&
+      s.staff===cancelled.staff&&s.s===normal.s&&s.e===cancelled.s);
+    if(!previous)continue;
+    removed.add(previous);
+    merged.set(cancelled,{...cancelled,s:previous.s,start:previous.s,_bankToggle:null});
+  }
+  if(!removed.size)return shifts;
+  return shifts.filter(s=>!removed.has(s)).map(s=>merged.get(s)||s)
+    .sort((a,b)=>shiftTime(a.s||a.start)-shiftTime(b.s||b.start));
+}
+function bankShiftDisplayLabel(shift){
+  if(shift._bankAbsence)return shift._bankNoPay?(shift._bankNote||'Not working'):'';
+  return shift._bankWork?'Bank Holiday':'';
+}
 // Projection only: never rewrite the recurring schedule or shift IDs.
 function bankProjectShift(date,shift){
   const policy=bankDayPolicy(adminEditDate(date));
@@ -755,8 +783,8 @@ function shiftsForDate(date){
 }
 function isUnavailable(shift){return shift.type!=='restricted'&&(!shift.staff||shift.staff==='(unassigned)'||['cover','unavailable'].includes(shift.type));}
 function shiftCategory(shift){
-  if(shift._bankAbsence)return [shift._bankNoPay?'bh-no-pay':'bh-absence',shift._bankNote||'BH absence'];
-  if(shift._bankWork)return ['sbn bh-work','BH double time'];
+  if(shift._bankAbsence)return [shift._bankNoPay?'bh-no-pay':'bh-absence',bankShiftDisplayLabel(shift)];
+  if(shift._bankWork)return ['sbn bh-work',bankShiftDisplayLabel(shift)];
   if(shift.type==='restricted')return ['smd','Manager-managed'];
   if(isUnavailable(shift))return ['scv','Cover needed'];
   if(shift.type==='covered')return ['scd','Covered'];
@@ -786,7 +814,7 @@ function drawWeek(){
     const clubClosed=policy.closed;
     const bankHours=clubClosed?'Club closed':holiday?'Opens '+policy.opening:'';
     const height=(holiday||clubClosed?115:70)*(isWeekend?3:2);
-    const shifts=bankDisplayShifts(date);
+    const shifts=staffWeekDisplayShifts(date);
     const starts=shifts.map(s=>shiftTime(s.s||s.start));
     const ends=shifts.map(s=>{const start=shiftTime(s.s||s.start),end=shiftTime(s.e||s.end);return end<start?end+24:end;});
     const min=starts.length?Math.min(...starts):12,max=ends.length?Math.max(...ends):23.5;
@@ -812,7 +840,7 @@ function drawWeek(){
       const displayName=s.type==='restricted'?'Manager-managed':(isUnavailable(s)?'Cover needed':(s.staff||'Unassigned'));
       const uniqueId=`${day}_${index}`;
       shiftDetails.set(uniqueId,{...s,_displayDate:new Date(date)});
-      html+=`<button type="button" class="sb ${klass}" data-shift="${uniqueId}" style="top:${top.toFixed(1)}px;height:${blockHeight.toFixed(1)}px;text-align:left;font-family:inherit;left:calc(${(100*positions[index]/laneCount).toFixed(2)}% + 1px);right:auto;width:calc(${(100/laneCount).toFixed(2)}% - 2px)" aria-label="${safeText(displayName)} shift"><div class="sname">${safeText(displayName)}</div>${blockHeight>35||s._bankAbsence? `<div class="stime">${safeText(formatTime(s.s||s.start))}–${safeText(formatTime(s.e||s.end))}</div>`:''}${(blockHeight>52||s._bankAbsence)&&tag?`<span class="stag ${klass==='scd'?'tcd':klass==='ssw'?'tw':klass==='smd'?'tm':'tc'}">${safeText(tag)}</span>`:''}</button>`;
+      html+=`<button type="button" class="sb ${klass}" data-shift="${uniqueId}" style="top:${top.toFixed(1)}px;height:${blockHeight.toFixed(1)}px;text-align:left;font-family:inherit;left:calc(${(100*positions[index]/laneCount).toFixed(2)}% + 1px);right:auto;width:calc(${(100/laneCount).toFixed(2)}% - 2px)" aria-label="${safeText(displayName)} shift${s._bankAbsence?' (not working)':''}"><div class="sname">${safeText(displayName)}</div>${blockHeight>35||s._bankAbsence? `<div class="stime">${safeText(formatTime(s.s||s.start))}–${safeText(formatTime(s.e||s.end))}</div>`:''}${(blockHeight>52||s._bankAbsence)&&tag?`<span class="stag ${klass==='scd'?'tcd':klass==='ssw'?'tw':klass==='smd'?'tm':'tc'}">${safeText(tag)}</span>`:''}</button>`;
     }
     html+='</div></div>';
   }
@@ -1135,11 +1163,11 @@ function adminWeeklyShiftGrid(){
       const label=kind==='unpaid'?'Unpaid leave':kind==='hol'?'Holiday':kind==='sick'?'Sickness':
         ['unavailable','cover','restricted'].includes(kind)||who==='(unassigned)'?'Cover needed':kind==='covered'?'Covered':'';
       const attendance=managed?bankVerifiedShift(iso,s):null;
-      const bhLabel=s._bankAbsence?s._bankNote:s._bankWork?'BH double time':managed?(attendance==='worked'?'BH double':attendance==='not_worked'?'Not worked':'BH unconfirmed'):'';
-      const combined=[label,bhLabel].filter(Boolean).join(' · ');
+      const bhLabel=s._bankAbsence||s._bankWork?bankShiftDisplayLabel(s):managed?(attendance==='worked'?'Bank Holiday':attendance==='not_worked'?'Not worked':'BH unconfirmed'):'';
+      const combined=[s._bankAbsence?'':label,bhLabel].filter(Boolean).join(' · ');
       const toggle=s._bankToggle;
       const control=toggle&&!approvedLeaveForSlot(toggle.staff,toggle.id)&&!recordedSickForSlot(toggle.staff,toggle.id)?`<label class="bh-work-check"><input type="checkbox" data-bh-needed data-date="${safeText(iso)}" data-index="${toggle.origIdx}" data-staff="${safeText(toggle.staff)}" data-start="${safeText(toggle.s||toggle.start)}" data-end="${safeText(toggle.e||toggle.end)}" data-opening="${safeText(policy.opening)}" ${bankSlotCancelled(day,toggle)?'':'checked'}> Worked / needed</label>`:'';
-      return `<div class="payroll-shift${cls}${s._bankAbsence?(s._bankNoPay?' bh-no-pay':' bh-absence'):s._bankWork?' bh-work':''}"><span class="payroll-shift-time">${safeText(s.s||s.start||'—')}–${safeText(s.e||s.end||'—')}</span><strong>${safeText(who)}</strong>${label||bhLabel?`<small>${safeText(combined)}</small>`:''}${control}</div>`;
+      return `<div class="payroll-shift${cls}${s._bankAbsence?(s._bankNoPay?' bh-no-pay':' bh-absence'):s._bankWork?' bh-work':''}"><span class="payroll-shift-time">${safeText(s.s||s.start||'—')}–${safeText(s.e||s.end||'—')}</span><strong>${safeText(who)}</strong>${combined?`<small>${safeText(combined)}</small>`:''}${control}</div>`;
     });
     days.push(`<article class="payroll-day${policy.closed||policy.official?' bh-highlight':''}"><h4>${safeText(displayDate(day))}</h4>${policy.closed?'<p class="bank-closed">Club closed</p>':policy.official?`<p class="bank-closed">Opens ${safeText(policy.opening)}</p>`:''}${rows.join('')||'<p>No shifts</p>'}</article>`);
   }
