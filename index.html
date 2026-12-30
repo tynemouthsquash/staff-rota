@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- TSC Staff Rota v15.40.2 - automatic bank holiday payroll and opening times -->
+<!-- TSC Staff Rota v15.40.3 - automatic bank holiday payroll and opening times -->
 <html lang="en">
 <head>
 <meta charset="UTF-8">
@@ -193,7 +193,7 @@ body{font-family:'Syne',sans-serif;background:#f4f7fc;color:#0a1e3d}
 .admin-edit-note{font-size:11px;color:var(--amb);padding:8px 0}
 #adminEditFeedback{font-size:11px;color:var(--navy2);font-weight:700;margin:8px 0}
 
-/* v15.40.2 bank holiday and leave archive */
+/* v15.40.3 bank holiday and leave archive */
 .leave-archive{margin-top:14px;border:1px solid var(--border);border-radius:7px;padding:10px}
 .leave-archive summary{cursor:pointer;font-size:12px;font-weight:700;color:var(--navy)}
 .leave-archive .admin-leave-scroll{margin-top:10px}
@@ -324,7 +324,7 @@ body{font-family:'Syne',sans-serif;background:#f4f7fc;color:#0a1e3d}
 .bank-day-note{font-size:10px;color:var(--muted);margin:0 0 5px}
 .bh-highlight{outline:2px solid #c69a31;outline-offset:-2px;border-radius:7px}
 .bh-work{border:1.5px solid #c69a31!important;background:#fff8e5!important}
-.bh-absence .stag{background:#e9dfca;color:#544725}.bh-absence{border:1px dashed #b6a477!important;background:#f5f2e9!important;color:#4c4536!important}
+.bh-no-pay{background:#edf0f5!important;border:1px dashed #98a4b5!important;color:#566278!important}.bh-no-pay .stag{background:#e2e6ee;color:#566278}.bh-absence .stag{background:#e9dfca;color:#544725}.bh-absence{border:1px dashed #b6a477!important;background:#f5f2e9!important;color:#4c4536!important}
 .bh-closed-banner{position:absolute;top:0;left:0;right:0;height:23px;padding:3px;box-sizing:border-box}
 .bh-work-check{display:flex;align-items:flex-start;gap:4px;font-size:9px;line-height:1.2;margin-top:3px;cursor:pointer}
 .bh-work-check input{margin:0;accent-color:#9b711c;flex-shrink:0}
@@ -390,7 +390,7 @@ body{font-family:'Syne',sans-serif;background:#f4f7fc;color:#0a1e3d}
 .admin-edit-note{font-size:11px;color:var(--amb);padding:8px 0}
 #adminEditFeedback{font-size:11px;color:var(--navy2);font-weight:700;margin:8px 0}
 
-/* v15.40.2 bank holiday and leave archive */
+/* v15.40.3 bank holiday and leave archive */
 .leave-archive{margin-top:14px;border:1px solid var(--border);border-radius:7px;padding:10px}
 .leave-archive summary{cursor:pointer;font-size:12px;font-weight:700;color:var(--navy)}
 .leave-archive .admin-leave-scroll{margin-top:10px}
@@ -446,6 +446,7 @@ body{font-family:'Syne',sans-serif;background:#f4f7fc;color:#0a1e3d}
       <div class="leg"><div class="ld" style="background:#e8f0fa;border:2px solid var(--gold)"></div>Modified</div>
       <div class="leg"><div class="ld" style="background:#fff8e5;border:1.5px solid #c69a31"></div>BH working shift</div>
       <div class="leg"><div class="ld" style="background:#f5f2e9;border:1px dashed #b6a477"></div>BH absence / closed</div>
+      <div class="leg"><div class="ld" style="background:#edf0f5;border:1px dashed #98a4b5"></div>Before opening (not paid)</div>
     </div>
   </div>
   <div class="ov" id="staffAuthOverlay" role="dialog" aria-modal="true" aria-labelledby="staffAuthTitle">
@@ -497,6 +498,14 @@ let bankHolidays=[],bankHolidayOpening={},bankHolidayCalendarStale=false;
 const BANK_AUTO_FROM='2026-12-25';
 const isChristmasClosure=iso=>/-12-(25|26)$/.test(iso);
 const bankHolidayByDate=()=>new Map(bankHolidays.map(e=>[e.date,e]));
+function bankHolidayDisplayTitle(event){
+  const title=String(event?.title||'Bank holiday');
+  if(!isChristmasClosure(String(event?.date||''))){
+    if(/^Christmas Day\b/i.test(title))return 'Christmas Day Bank Holiday';
+    if(/^Boxing Day\b/i.test(title))return 'Boxing Day Bank Holiday';
+  }
+  return title;
+}
 const bankConfig=(date)=>adminReportData?.bankHolidayConfig?.[date]||null;
 const bankConfigured=(date)=>bankConfig(date)?.enabled===true;
 function bankDayPolicy(iso){
@@ -523,33 +532,103 @@ function bankSlotCancelled(date,s){
   return !!record&&record.staff===s.staff&&record.start===(s.s||s.start)&&
     record.end===(s.e||s.end)&&record.opening===bankDayPolicy(iso).opening;
 }
+// Shared interval calculation: the regular pattern, not the person assigned
+// to a one-off shift, determines which contracted hours are protected.
+function bankProtectedSlots(date,raw=shiftsForDate(date)){
+  const policy=bankDayPolicy(adminEditDate(date)),di=(date.getDay()+6)%7,result=new Map();
+  if(!policy.automatic)return result;
+  for(let idx=0;idx<BASE.length;idx++){
+    if(BASE[idx].day!==di)continue;
+    const normal=effectiveBaseShift(idx,date),interval=rotaInterval(normal.s,normal.e);
+    if(!interval||!validRotaName(normal.staff))continue;
+    // Afternoon cover arrangements are protected even when opening is at noon.
+    // Preserve the existing treatment of unrelated evening reassignment.
+    if(!policy.closed&&interval.a>=Math.max(16,shiftTime(policy.opening)))continue;
+    const id=`${date.toDateString()}-${idx}`,current=raw.find(s=>s.origIdx===idx);
+    if(!policy.closed&&(current&&['swapped','covered','cover','hol','unpaid','sick','restricted'].includes(current.type)||
+      approvedLeaveForSlot(normal.staff,id)||recordedSickForSlot(normal.staff,id)))continue;
+    if(!result.has(normal.staff))result.set(normal.staff,[]);
+    result.get(normal.staff).push(interval);
+  }
+  return result;
+}
+function bankWorkedSlots(date,raw=shiftsForDate(date)){
+  const policy=bankDayPolicy(adminEditDate(date)),worked=new Map();
+  if(!policy.automatic||policy.closed)return worked;
+  for(const s of raw){
+    if(nonWorkingShift(s)||!validRotaName(s.staff)||bankSlotCancelled(date,s))continue;
+    for(const x of rotaAttendees(s)){
+      if(approvedLeaveForSlot(x.name,s.id)||recordedSickForSlot(x.name,s.id))continue;
+      const rawInterval=rotaInterval(x.s,x.e);if(!rawInterval)continue;
+      const slot={a:Math.max(rawInterval.a,shiftTime(policy.opening)),b:rawInterval.b};
+      if(slot.b<=slot.a)continue;
+      if(!worked.has(x.name))worked.set(x.name,[]);
+      worked.get(x.name).push(slot);
+    }
+  }
+  return worked;
+}
+function subtractRotaIntervals(targets,actual){
+  const result=[],occupied=mergeRotaIntervals(actual);
+  for(const target of mergeRotaIntervals(targets)){
+    let a=target.a;
+    for(const x of occupied){
+      if(x.b<=a||x.a>=target.b)continue;
+      if(x.a>a)result.push({a,b:Math.min(x.a,target.b)});
+      a=Math.max(a,x.b);if(a>=target.b)break;
+    }
+    if(a<target.b)result.push({a,b:target.b});
+  }
+  return result;
+}
+function clockForRotaHour(hour){
+  const minute=((Math.round(hour*60)%1440)+1440)%1440;
+  return `${String(Math.floor(minute/60)).padStart(2,'0')}:${String(minute%60).padStart(2,'0')}`;
+}
 function bankDisplayShifts(date){
   const iso=adminEditDate(date),policy=bankDayPolicy(iso),raw=shiftsForDate(date);
-  const di=date.getDay()===0?6:date.getDay()-1;
+  const di=(date.getDay()+6)%7;
   if(policy.closed)return BASE.flatMap((b,idx)=>{
     if(b.day!==di)return [];
     const normal=effectiveBaseShift(idx,date);
     return validRotaName(normal.staff)?[{...normal,origIdx:idx,id:'closure-'+idx,_bankAbsence:true,_bankNote:policy.automatic?'Club closed · BH absence':'Club closed · scheduled'}]:[];
   });
   if(!policy.automatic)return raw;
-  const result=[];
-  const paidGap=(s,a,b,note)=>{if(a<b)result.push({...s,s:a,e:b,start:a,end:b,_bankAbsence:true,_bankNote:note});};
+  const result=[],opening=shiftTime(policy.opening),protectedSlots=bankProtectedSlots(date,raw),worked=bankWorkedSlots(date,raw),missing=new Map();
+  for(const [name,slots] of protectedSlots)missing.set(name,subtractRotaIntervals(slots,worked.get(name)||[]));
+  const block=(s,interval,note,extra={})=>{
+    if(interval.b<=interval.a)return;
+    const start=clockForRotaHour(interval.a),end=clockForRotaHour(interval.b);
+    result.push({...s,...extra,s:start,e:end,start,end,_bankAbsence:true,_bankNote:note});
+  };
   for(const s of raw){
-    const normal=s.origIdx>=0?effectiveBaseShift(s.origIdx,date):null;
+    const rawInterval=rotaInterval(s.s||s.start,s.e||s.end);
     const cancelled=bankSlotCancelled(date,s),eligible=bankSlotEligible(date,s);
-    const protect=normal&&validRotaName(normal.staff)&&normal.staff===s.staff&&normal.s<policy.opening&&
-      !nonWorkingShift(s)&&!['swapped','covered'].includes(s.type)&&!approvedLeaveForSlot(normal.staff,s.id)&&!recordedSickForSlot(normal.staff,s.id);
-    if(protect){
-      const end=normal.e<policy.opening?normal.e:policy.opening;
-      paidGap(s,normal.s,end,'BH absence');
-    }
     const projected=bankProjectShift(date,s);
     if(projected)result.push({...projected,_bankWork:!nonWorkingShift(s)&&validRotaName(s.staff),_bankToggle:eligible?s:null});
-    else if(cancelled){
-      const a=(s.s||s.start)<policy.opening?policy.opening:(s.s||s.start);
-      result.push({...s,s:a,start:a,_bankAbsence:true,_bankNote:'Not needed · BH absence',_bankToggle:s});
-    }else if(protect&&normal.e>policy.opening){
-      paidGap(s,policy.opening,normal.e,'Not needed · BH absence');
+    if(!rawInterval||nonWorkingShift(s)||!validRotaName(s.staff))continue;
+    if(rawInterval.a<opening){
+      const before={a:rawInterval.a,b:Math.min(rawInterval.b,opening)};
+      for(const gap of subtractRotaIntervals([before],protectedSlots.get(s.staff)||[]))
+        block(s,gap,'Before opening · not paid',{_bankNoPay:true});
+    }
+    if(cancelled){
+      const interval={a:Math.max(rawInterval.a,opening),b:rawInterval.b};
+      const gaps=missing.get(s.staff)||[];
+      const paid=overlapRotaHours([interval],gaps);
+      const allPaid=paid>=interval.b-interval.a-1e-9;
+      block(s,interval,allPaid?'Not needed · BH absence':'Not needed · see payroll',{_bankToggle:s,_bankNoPay:!allPaid});
+      if(allPaid)missing.set(s.staff,subtractRotaIntervals(gaps,[interval]));
+    }
+  }
+  // Draw the exact same missing contracted intervals used for payroll.
+  for(const [staff,gaps] of missing){
+    for(const gap of gaps){
+      const synthetic={staff,origIdx:-1,id:'bh-gap-'+staff};
+      if(gap.a<opening&&gap.b>opening){
+        block(synthetic,{a:gap.a,b:opening},'BH absence');
+        block(synthetic,{a:opening,b:gap.b},'BH absence');
+      }else block(synthetic,gap,'BH absence');
     }
   }
   return result.sort((a,b)=>shiftTime(a.s||a.start)-shiftTime(b.s||b.start));
@@ -676,7 +755,7 @@ function shiftsForDate(date){
 }
 function isUnavailable(shift){return shift.type!=='restricted'&&(!shift.staff||shift.staff==='(unassigned)'||['cover','unavailable'].includes(shift.type));}
 function shiftCategory(shift){
-  if(shift._bankAbsence)return ['bh-absence',shift._bankNote||'BH absence'];
+  if(shift._bankAbsence)return [shift._bankNoPay?'bh-no-pay':'bh-absence',shift._bankNote||'BH absence'];
   if(shift._bankWork)return ['sbn bh-work','BH double time'];
   if(shift.type==='restricted')return ['smd','Manager-managed'];
   if(isUnavailable(shift))return ['scv','Cover needed'];
@@ -712,9 +791,9 @@ function drawWeek(){
     const ends=shifts.map(s=>{const start=shiftTime(s.s||s.start),end=shiftTime(s.e||s.end);return end<start?end+24:end;});
     const min=starts.length?Math.min(...starts):12,max=ends.length?Math.max(...ends):23.5;
     const span=Math.max(max-min,1);
-    html+=`<div class="${holiday||clubClosed?'bh-highlight':''}"><div class="dhead${isToday?' tdcol':''}" title="${safeText(displayDate(date))}${holiday?' · '+safeText(holiday.title)+' · '+safeText(bankHours):''}"><div class="dn">${DAYS[day]}${holiday&&!clubClosed?' · BH':''}</div><div class="dd">${isToday?`<span class="tdnum">${date.getDate()}</span>`:date.getDate()}</div></div><div class="tl" style="height:${height+((holiday||clubClosed)?24:0)}px">`;
+    html+=`<div class="${holiday||clubClosed?'bh-highlight':''}"><div class="dhead${isToday?' tdcol':''}" title="${safeText(displayDate(date))}${holiday?' · '+safeText(bankHolidayDisplayTitle(holiday))+' · '+safeText(bankHours):''}"><div class="dn">${DAYS[day]}${holiday&&!clubClosed?' · BH':''}</div><div class="dd">${isToday?`<span class="tdnum">${date.getDate()}</span>`:date.getDate()}</div></div><div class="tl" style="height:${height+((holiday||clubClosed)?24:0)}px">`;
     if(clubClosed)html+='<div class="bank-closed bh-closed-banner">Club closed</div>';
-    else if(holiday)html+=`<div class="bank-opening" aria-label="Bank holiday opening">Opens ${safeText(policy.opening)}</div>`;
+    else if(holiday)html+=`<div class="bank-closed bh-closed-banner" aria-label="Bank holiday opening">Opens ${safeText(policy.opening)}</div>`;
     if(!clubClosed&&!shifts.length)html+='<div style="padding:18px 3px;text-align:center;font-size:10px;color:var(--muted)">No shifts</div>';
     // Give overlapping shifts separate lanes so extra cover remains visible.
     const lanes=[],positions=[];
@@ -943,7 +1022,7 @@ function reportShiftGroups(){
       const slot=shifts.find(x=>key==='base:'+x.origIdx);
       if(!slot||!bankSlotCancelled(day,slot))bankWarnings.push(`${iso} · a cancelled bank holiday assignment changed. Review its Worked checkbox before payroll.`);
     }
-    const worked=new Map(),protectedSlots=new Map();
+    const worked=new Map(),protectedSlots=bankProtectedSlots(day,shifts);
     const append=(map,name,interval)=>{if(!map.has(name))map.set(name,[]);map.get(name).push(interval);};
     if(!(policy.automatic&&policy.closed)){
       for(const s of shifts){
@@ -974,25 +1053,15 @@ function reportShiftGroups(){
       }
     }
     if(policy.automatic){
-      const di=day.getDay()===0?6:day.getDay()-1;
-      for(let idx=0;idx<BASE.length;idx++){
-        if(BASE[idx].day!==di)continue;
-        const normal=effectiveBaseShift(idx,day),interval=rotaInterval(normal.s,normal.e);
-        const id=`${day.toDateString()}-${idx}`;
-        const current=shifts.find(s=>s.origIdx===idx);
-        if(!interval||!validRotaName(normal.staff))continue;
-        // An ordinary BH protects contracted shifts affected by delayed opening.
-        // A later shift simply reassigned for unrelated reasons is not protected.
-        if(!policy.closed&&interval.a>=shiftTime(policy.opening))continue;
-        const normalName=normal.staff;
-        // Voluntary exchanges/cover are not a cancellation by the club.
-        if(!policy.closed&&current&&['swapped','covered','cover','hol','unpaid','sick','restricted'].includes(current.type))continue;
-        if(!policy.closed&&(approvedLeaveForSlot(normalName,id)||recordedSickForSlot(normalName,id)))continue;
-        if(policy.closed&&(approvedLeaveForSlot(normalName,id)||recordedSickForSlot(normalName,id)||['hol','unpaid','sick'].includes(current?.type)))
-          bankWarnings.push(`${iso} · ${normalName}: existing leave/sickness on Christmas closure; verify entitlement and any weekly sick pay.`);
-        append(protectedSlots,normalName,interval);
-      }
       if(policy.closed){
+        for(let idx=0;idx<BASE.length;idx++){
+          if(BASE[idx].day!==(day.getDay()+6)%7)continue;
+          const normal=effectiveBaseShift(idx,day),id=`${day.toDateString()}-${idx}`;
+          if(!validRotaName(normal.staff))continue;
+          const current=shifts.find(s=>s.origIdx===idx);
+          if(approvedLeaveForSlot(normal.staff,id)||recordedSickForSlot(normal.staff,id)||['hol','unpaid','sick'].includes(current?.type))
+            bankWarnings.push(`${iso} · ${normal.staff}: existing leave/sickness on Christmas closure; verify entitlement and any weekly sick pay.`);
+        }
         for(const [name,h] of Object.entries(adminReportData?.hol||{})){
           if(!validRotaName(name))continue;
           const ids=[...(Array.isArray(h.req)?h.req:[]),...(Array.isArray(h.upd)?h.upd:[])].filter(r=>r?.status==='approved').flatMap(r=>Array.isArray(r.shiftKeys)?r.shiftKeys:[]);
@@ -1002,15 +1071,15 @@ function reportShiftGroups(){
         }
       }
       for(const [name,slots] of protectedSlots){
-        const raw=mergeRotaIntervals(slots).reduce((n,x)=>n+x.b-x.a,0);
-        add(bankAbsence,name,Math.max(0,raw-overlapRotaHours(slots,worked.get(name)||[])));
+        const gaps=subtractRotaIntervals(slots,worked.get(name)||[]);
+        add(bankAbsence,name,gaps.reduce((n,x)=>n+x.b-x.a,0));
       }
     }else if(managed){
       for(const [name,entry] of Object.entries(config.absences||{}))add(bankAbsence,name,Math.max(0,reportN(entry?.hours)));
     }
   }
   for(const target of [hours,bankPremium,bankAbsence])for(const name of Object.keys(target))target[name]=Math.round(target[name]*100)/100;
-  return {hours,counts,details,bankPremium,bankAbsence,bankPending,bankWarnings};
+  return {hours,counts,details,bankPremium,bankAbsence,bankPending,bankWarnings:[...new Set(bankWarnings)]};
 }
 function reportTable(headers,rows){
   const th=headers.map(x=>`<th>${safeText(x)}</th>`).join('');
@@ -1070,9 +1139,9 @@ function adminWeeklyShiftGrid(){
       const combined=[label,bhLabel].filter(Boolean).join(' · ');
       const toggle=s._bankToggle;
       const control=toggle&&!approvedLeaveForSlot(toggle.staff,toggle.id)&&!recordedSickForSlot(toggle.staff,toggle.id)?`<label class="bh-work-check"><input type="checkbox" data-bh-needed data-date="${safeText(iso)}" data-index="${toggle.origIdx}" data-staff="${safeText(toggle.staff)}" data-start="${safeText(toggle.s||toggle.start)}" data-end="${safeText(toggle.e||toggle.end)}" data-opening="${safeText(policy.opening)}" ${bankSlotCancelled(day,toggle)?'':'checked'}> Worked / needed</label>`:'';
-      return `<div class="payroll-shift${cls}${s._bankAbsence?' bh-absence':s._bankWork?' bh-work':''}"><span class="payroll-shift-time">${safeText(s.s||s.start||'—')}–${safeText(s.e||s.end||'—')}</span><strong>${safeText(who)}</strong>${label||bhLabel?`<small>${safeText(combined)}</small>`:''}${control}</div>`;
+      return `<div class="payroll-shift${cls}${s._bankAbsence?(s._bankNoPay?' bh-no-pay':' bh-absence'):s._bankWork?' bh-work':''}"><span class="payroll-shift-time">${safeText(s.s||s.start||'—')}–${safeText(s.e||s.end||'—')}</span><strong>${safeText(who)}</strong>${label||bhLabel?`<small>${safeText(combined)}</small>`:''}${control}</div>`;
     });
-    days.push(`<article class="payroll-day${policy.closed||policy.official?' bh-highlight':''}"><h4>${safeText(displayDate(day))}</h4>${policy.closed?'<p class="bank-closed">Club closed</p>':policy.official?`<p class="bank-day-note">Opens ${safeText(policy.opening)}</p>`:''}${rows.join('')||'<p>No shifts</p>'}</article>`);
+    days.push(`<article class="payroll-day${policy.closed||policy.official?' bh-highlight':''}"><h4>${safeText(displayDate(day))}</h4>${policy.closed?'<p class="bank-closed">Club closed</p>':policy.official?`<p class="bank-closed">Opens ${safeText(policy.opening)}</p>`:''}${rows.join('')||'<p>No shifts</p>'}</article>`);
   }
   return `<div class="payroll-seven-day">${days.join('')}</div>`;
 }
@@ -1172,11 +1241,11 @@ function adminBankHolidayPanel(){
     const policy=bankDayPolicy(x.date);
     const legacy=x.date<BANK_AUTO_FROM&&!policy.automatic;
     const status=legacy?'Legacy payroll':cfg.enabled?'Saved':'Default';
-    return `<form class="bank-opening-row" data-bank-date="${safeText(x.date)}"><div><strong>${safeText(x.title)}</strong><span>${safeText(displayDateValue(x.date))} · ${safeText(status)}</span></div><label>Opens <input name="opening" type="time" value="${safeText(policy.opening)}" required aria-label="Opening time for ${safeText(displayDateValue(x.date))}"></label><button type="submit" class="auth-btn">${legacy?'Apply rule':'Save'}</button></form>`;
+    return `<form class="bank-opening-row" data-bank-date="${safeText(x.date)}"><div><strong>${safeText(bankHolidayDisplayTitle(x))}</strong><span>${safeText(displayDateValue(x.date))} · ${safeText(status)}</span></div><label>Opens <input name="opening" type="time" value="${safeText(policy.opening)}" required aria-label="Opening time for ${safeText(displayDateValue(x.date))}"></label><button type="submit" class="auth-btn">${legacy?'Apply rule':'Save'}</button></form>`;
   };
   const current=dates.filter(x=>x.date>=currentWeek),archive=dates.filter(x=>x.date<currentWeek).reverse();
   return `<section class="admin-report-section"><h3>Bank holiday management</h3>
-    <p class="admin-edit-note">Set the opening time only (default 16:00). In the seven-day overview, uncheck Worked / needed for a cancelled contracted afternoon shift. Edit other times and add cover under Administrator controls. Christmas Day and Boxing Day are always closed; substitute bank holidays are listed separately.</p>
+    <p class="admin-edit-note">Set the opening time only (default 16:00). The regular pattern protects contracted afternoon hours lost through bank holiday arrangements; extra staff are paid only for work. In the seven-day overview, uncheck Worked / needed for a cancelled contracted afternoon shift. Edit other times and add cover under Administrator controls. Christmas Day and Boxing Day are always closed; substitute bank holidays are listed separately.</p>
     ${bankHolidayCalendarStale?'<p class="admin-report-notice">GOV.UK calendar refresh unavailable. Using previously verified dates; check the calendar before finalising payroll.</p>':''}
     <div class="bank-opening-list">${current.map(row).join('')||'<p>No current or upcoming official dates available.</p>'}</div>
     ${archive.length?`<details class="leave-archive"><summary>Earlier bank holidays (${archive.length})</summary><div class="bank-opening-list">${archive.map(row).join('')}</div></details>`:''}
