@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- TSC Staff Rota v15.40.4 - automatic bank holiday payroll and opening times -->
+<!-- TSC Staff Rota v15.40.5 - automatic bank holiday payroll and opening times -->
 <html lang="en">
 <head>
 <meta charset="UTF-8">
@@ -193,7 +193,7 @@ body{font-family:'Syne',sans-serif;background:#f4f7fc;color:#0a1e3d}
 .admin-edit-note{font-size:11px;color:var(--amb);padding:8px 0}
 #adminEditFeedback{font-size:11px;color:var(--navy2);font-weight:700;margin:8px 0}
 
-/* v15.40.4 bank holiday and leave archive */
+/* v15.40.5 bank holiday and leave archive */
 .leave-archive{margin-top:14px;border:1px solid var(--border);border-radius:7px;padding:10px}
 .leave-archive summary{cursor:pointer;font-size:12px;font-weight:700;color:var(--navy)}
 .leave-archive .admin-leave-scroll{margin-top:10px}
@@ -322,7 +322,18 @@ body{font-family:'Syne',sans-serif;background:#f4f7fc;color:#0a1e3d}
 .bank-opening{position:absolute;top:0;left:0;right:0;text-align:center;font-size:9px;color:var(--navy);line-height:18px;background:#e7eefb}
 .bank-closed{padding:12px 3px;text-align:center;font-weight:700;font-size:10px;color:var(--muted);background:#eff2f7;border-radius:5px}
 .bank-day-note{font-size:10px;color:var(--muted);margin:0 0 5px}
-.bh-highlight{outline:2px solid #c69a31;outline-offset:-2px;border-radius:7px}
+/* Day headers identify closures and bank holidays without an outer outline. */
+.dhead.day-closed{background:#d9dde3}
+.dhead.day-closed .dn,.dhead.day-closed .dd{color:#586270}
+.dhead.day-bank-holiday{background:#365b88}
+.dhead.day-bank-holiday .dn{color:#e0e9f5}
+.dhead.day-bank-holiday .dd{color:#fff}
+.dhead.day-closed .tdnum{background:#586270;color:#fff}
+.dhead.day-bank-holiday .tdnum{background:#e0e9f5;color:#203f67}
+.payroll-day.day-closed h4,.payroll-day.day-bank-holiday h4{padding:6px;border-radius:4px}
+.payroll-day.day-closed h4{background:#e6e8ec;color:#586270}
+.payroll-day.day-bank-holiday h4,.admin-edit-shift.day-bank-holiday strong{background:#dce7f5;color:#203f67;border-radius:4px}
+.admin-edit-shift.day-bank-holiday strong{padding:4px}
 .bh-work{border:1.5px solid #c69a31!important;background:#fff8e5!important}
 /* Muted non-working blocks, with readable names and controls. */
 .bh-no-pay{background:#edf0f5!important;border:1px dashed #98a4b5!important;color:#566278!important}.bh-no-pay .stag{background:#e2e6ee;color:#566278}
@@ -395,7 +406,7 @@ body{font-family:'Syne',sans-serif;background:#f4f7fc;color:#0a1e3d}
 .admin-edit-note{font-size:11px;color:var(--amb);padding:8px 0}
 #adminEditFeedback{font-size:11px;color:var(--navy2);font-weight:700;margin:8px 0}
 
-/* v15.40.4 bank holiday and leave archive */
+/* v15.40.5 bank holiday and leave archive */
 .leave-archive{margin-top:14px;border:1px solid var(--border);border-radius:7px;padding:10px}
 .leave-archive summary{cursor:pointer;font-size:12px;font-weight:700;color:var(--navy)}
 .leave-archive .admin-leave-scroll{margin-top:10px}
@@ -819,7 +830,7 @@ function drawWeek(){
     const ends=shifts.map(s=>{const start=shiftTime(s.s||s.start),end=shiftTime(s.e||s.end);return end<start?end+24:end;});
     const min=starts.length?Math.min(...starts):12,max=ends.length?Math.max(...ends):23.5;
     const span=Math.max(max-min,1);
-    html+=`<div class="${holiday||clubClosed?'bh-highlight':''}"><div class="dhead${isToday?' tdcol':''}" title="${safeText(displayDate(date))}${holiday?' · '+safeText(bankHolidayDisplayTitle(holiday))+' · '+safeText(bankHours):''}"><div class="dn">${DAYS[day]}${holiday&&!clubClosed?' · BH':''}</div><div class="dd">${isToday?`<span class="tdnum">${date.getDate()}</span>`:date.getDate()}</div></div><div class="tl" style="height:${height+((holiday||clubClosed)?24:0)}px">`;
+    html+=`<div><div class="dhead${clubClosed?' day-closed':holiday?' day-bank-holiday':''}${isToday?' tdcol':''}" title="${safeText(displayDate(date))}${holiday?' · '+safeText(bankHolidayDisplayTitle(holiday))+' · '+safeText(bankHours):''}"><div class="dn">${DAYS[day]}${holiday&&!clubClosed?' · BH':''}</div><div class="dd">${isToday?`<span class="tdnum">${date.getDate()}</span>`:date.getDate()}</div></div><div class="tl" style="height:${height+((holiday||clubClosed)?24:0)}px">`;
     if(clubClosed)html+='<div class="bank-closed bh-closed-banner">Club closed</div>';
     else if(holiday)html+=`<div class="bank-closed bh-closed-banner" aria-label="Bank holiday opening">Opens ${safeText(policy.opening)}</div>`;
     if(!clubClosed&&!shifts.length)html+='<div style="padding:18px 3px;text-align:center;font-size:10px;color:var(--muted)">No shifts</div>';
@@ -1169,7 +1180,7 @@ function adminWeeklyShiftGrid(){
       const control=toggle&&!approvedLeaveForSlot(toggle.staff,toggle.id)&&!recordedSickForSlot(toggle.staff,toggle.id)?`<label class="bh-work-check"><input type="checkbox" data-bh-needed data-date="${safeText(iso)}" data-index="${toggle.origIdx}" data-staff="${safeText(toggle.staff)}" data-start="${safeText(toggle.s||toggle.start)}" data-end="${safeText(toggle.e||toggle.end)}" data-opening="${safeText(policy.opening)}" ${bankSlotCancelled(day,toggle)?'':'checked'}> Worked / needed</label>`:'';
       return `<div class="payroll-shift${cls}${s._bankAbsence?(s._bankNoPay?' bh-no-pay':' bh-absence'):s._bankWork?' bh-work':''}"><span class="payroll-shift-time">${safeText(s.s||s.start||'—')}–${safeText(s.e||s.end||'—')}</span><strong>${safeText(who)}</strong>${combined?`<small>${safeText(combined)}</small>`:''}${control}</div>`;
     });
-    days.push(`<article class="payroll-day${policy.closed||policy.official?' bh-highlight':''}"><h4>${safeText(displayDate(day))}</h4>${policy.closed?'<p class="bank-closed">Club closed</p>':policy.official?`<p class="bank-closed">Opens ${safeText(policy.opening)}</p>`:''}${rows.join('')||'<p>No shifts</p>'}</article>`);
+    days.push(`<article class="payroll-day${policy.closed?' day-closed':policy.official?' day-bank-holiday':''}"><h4>${safeText(displayDate(day))}</h4>${policy.closed?'<p class="bank-closed">Club closed</p>':policy.official?`<p class="bank-closed">Opens ${safeText(policy.opening)}</p>`:''}${rows.join('')||'<p>No shifts</p>'}</article>`);
   }
   return `<div class="payroll-seven-day">${days.join('')}</div>`;
 }
@@ -1448,7 +1459,7 @@ function adminEditPanel(){
       if(!Number.isInteger(originalIndex)||originalIndex<0)continue;
       if(['hol','unpaid','sick','unavailable','cover'].includes(shift.type))continue;
       const start=shift.s||shift.start;const end=shift.e||shift.end;
-      controls.push(`<form class="admin-edit-shift${policy.official?' bh-highlight':''}" data-edit-date="${adminEditDate(day)}" data-edit-index="${originalIndex}"><strong>${safeText(displayDate(day))}</strong><label>Staff<select name="staff">${staffOptions(shift.staff)}</select></label><label>Start<input name="start" type="time" value="${safeText(start)}" required></label><label>Finish<input name="end" type="time" value="${safeText(end)}" required></label><button type="submit" class="auth-btn">Save</button></form>`);
+      controls.push(`<form class="admin-edit-shift${policy.official?' day-bank-holiday':''}" data-edit-date="${adminEditDate(day)}" data-edit-index="${originalIndex}"><strong>${safeText(displayDate(day))}</strong><label>Staff<select name="staff">${staffOptions(shift.staff)}</select></label><label>Start<input name="start" type="time" value="${safeText(start)}" required></label><label>Finish<input name="end" type="time" value="${safeText(end)}" required></label><button type="submit" class="auth-btn">Save</button></form>`);
     }
   }
   // Independent week selectors permit exchange between any two eligible future weeks.
